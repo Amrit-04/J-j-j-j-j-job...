@@ -10,9 +10,11 @@ from job_radar.config import DossierConfig, get_exports_dir, load_settings
 
 
 def build_dossier_portal_config(dossier_cfg: DossierConfig | None = None) -> dict[str, Any]:
-    """Build a Dossier-compliant custom portal JSON configuration (kind: 'feed')."""
+    """Build a Dossier-compliant custom portal JSON configuration (kind: 'feed' with offset paging)."""
     cfg = dossier_cfg or load_settings().dossier
     default_server = f"https://{cfg.dossier_target_host}:{cfg.feed_https_port}"
+    page_size = max(1, min(int(cfg.feed_page_size), 100))
+    max_results = max(page_size, int(cfg.feed_max_results))
 
     return {
         "format": 1,
@@ -20,7 +22,7 @@ def build_dossier_portal_config(dossier_cfg: DossierConfig | None = None) -> dic
         "name": cfg.portal_name,
         "version": cfg.portal_version,
         "description": "Self-hosted Indian technology job discovery feed served locally by Job Radar.",
-        "tag": "India · self-hosted · bearer token",
+        "tag": "India · self-hosted · bearer token · paginated",
         "termsUrl": "https://github.com/AienTech/dossier",
         "countries": ["in"],
         "kinds": ["tech"],
@@ -61,8 +63,15 @@ def build_dossier_portal_config(dossier_cfg: DossierConfig | None = None) -> dic
                 {"name": "country", "value": "{country}", "when": "country"},
                 {"name": "postedWithin", "value": "{postedWithin}", "when": "postedWithin"},
                 {"name": "remoteOnly", "value": "{remoteOnly}", "when": "remoteOnly"},
+                {"name": "offset", "value": "{offset}"},
+                {"name": "limit", "value": "{size}"},
             ],
-            "paging": {"type": "none"},
+            "paging": {
+                "type": "offset",
+                "size": page_size,
+                "total": "rss.channel.jr:total",
+                "max": max_results,
+            },
             "items": "rss.channel.item",
             "itemsMayBeMissing": True,
             "localFilter": False,

@@ -150,6 +150,8 @@ async def execute_scan(
     errors: list[str] = []
     now_utc = dt.datetime.now(dt.UTC)
 
+    authoritative_sources: list[str] = []
+
     for res in results:
         repo.upsert_source_health(
             res.health, etag=res.etag, last_modified=res.last_modified
@@ -177,14 +179,17 @@ async def execute_scan(
             elif action == "UPDATED":
                 jobs_updated += 1
 
-        # Only reconcile disappearances when a source returned a valid healthy response
-        if res.jobs:
-            jobs_expired += repo.reconcile_missing_jobs_for_source(
-                source_key=res.source_key,
-                scan_id=scan_id,
-                potentially_expired_after=cfg.lifecycle.potentially_expired_after_missing_scans,
-                expired_after=cfg.lifecycle.expired_after_missing_scans,
-            )
+        if res.authoritative:
+            authoritative_sources.append(res.source_key)
+
+    # Pass 2: Reconcile missing jobs only for authoritative complete responses after all sources upserted
+    for src_key in authoritative_sources:
+        jobs_expired += repo.reconcile_missing_jobs_for_source(
+            source_key=src_key,
+            scan_id=scan_id,
+            potentially_expired_after=cfg.lifecycle.potentially_expired_after_missing_scans,
+            expired_after=cfg.lifecycle.expired_after_missing_scans,
+        )
 
     if sources_total == 0 or sources_failed == 0:
         final_status = "completed"
@@ -267,22 +272,73 @@ async def validate_configured_sources(
     *,
     settings: Settings | None = None,
     companies: CompaniesRegistry | None = None,
-) -> list[dict[str, Any]]:
-    """Run health checks against all enabled configured sources."""
+    http_client: SafeHttpClient | None = None,
+    persist_health: bool = True,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run health checks against all enabled sources and return grouped provider summary + disabled list."""
     cfg = settings or load_settings()
     comp_reg = companies or load_companies()
-    client = SafeHttpClient(cfg.http)
+    own_client = http_client is None
+    client = http_client or SafeHttpClient(cfg.http)
     results: list[dict[str, Any]] = []
+    disabled: list[dict[str, Any]] = []
+    provider_summary: dict[str, dict[str, int]] = {}
+
     try:
-        adapters = [
-            build_adapter_for_company(c, client)
-            for c in comp_reg.companies
-            if c.enabled
-        ]
-        active = [a for a in adapters if a is not None]
-        healths = await asyncio.gather(*(a.health_check() for a in active))
-        for h in healths:
-            results.append(h.model_dump(mode="json"))
+        active_pairs: list[tuple[CompanyEntry, SourceAdapter]] = []
+        for c in comp_reg.companies:
+            if not c.enabled:
+                disabled.append(
+                    {
+                        "name": c.name,
+                        "ats_provider": c.ats_provider,
+                        "board_identifier": c.board_identifier,
+                        "reason": c.notes or "Disabled in config/companies.json",
+                    }
+                )
+                continue
+            adp = build_adapter_for_company(c, client)
+            if adp is not None:
+                active_pairs.append((c, adp))
+
+        healths = await asyncio.gather(*(adp.health_check() for _, adp in active_pairs))
+
+        repo_conn = None
+        if persist_health:
+            resolved = init_db(db_path)
+            repo_conn = open_connection(resolved)
+        try:
+            repo = JobRepository(repo_conn) if repo_conn else None
+            if repo is not None:
+                repo.sync_companies(comp_reg.companies)
+            for (comp, _), h in zip(active_pairs, healths, strict=True):
+                if repo is not None:
+                    repo.upsert_source_health(h)
+                prov = comp.ats_provider.lower()
+                bucket = provider_summary.setdefault(
+                    prov, {"total": 0, "healthy": 0, "failed": 0, "jobs_found": 0}
+                )
+                bucket["total"] += 1
+                if h.status == AdapterStatus.HEALTHY:
+                    bucket["healthy"] += 1
+                else:
+                    bucket["failed"] += 1
+                bucket["jobs_found"] += h.jobs_found
+                row = h.model_dump(mode="json")
+                row["careers_url"] = comp.careers_url
+                row["verification_evidence"] = comp.verification_evidence
+                results.append(row)
+        finally:
+            if repo_conn is not None:
+                repo_conn.close()
     finally:
-        await client.aclose()
-    return results
+        if own_client:
+            await client.aclose()
+
+    return {
+        "checked_at": dt.datetime.now(dt.UTC).isoformat(),
+        "results": results,
+        "disabled": disabled,
+        "provider_summary": provider_summary,
+    }

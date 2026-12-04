@@ -14,6 +14,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from pydantic import BaseModel
 
 from job_radar.config import get_certs_dir
+from job_radar.security.windows_acl import restrict_to_current_user, verify_acl_restricted
 
 
 class CertStatus(BaseModel):
@@ -26,6 +27,8 @@ class CertStatus(BaseModel):
     san_ips: list[str] = []
     not_after: str | None = None
     is_valid_now: bool = False
+    keys_acl_ok: bool = False
+    keys_acl_message: str | None = None
 
 
 def _detect_local_ips() -> list[str]:
@@ -113,8 +116,12 @@ def ensure_local_certificates(
                 serialization.NoEncryption(),
             )
         )
+        restrict_to_current_user(ca_key_path)
         ca_cert_path.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
     else:
+        ok_ca, ca_reason = verify_acl_restricted(ca_key_path)
+        if not ok_ca:
+            raise PermissionError(f"Insecure CA private key ACL: {ca_reason}")
         ca_key = serialization.load_pem_private_key(ca_key_path.read_bytes(), password=None)
         ca_cert = x509.load_pem_x509_certificate(ca_cert_path.read_bytes())
 
@@ -190,6 +197,7 @@ def ensure_local_certificates(
             serialization.NoEncryption(),
         )
     )
+    restrict_to_current_user(server_key_path)
     server_cert_path.write_bytes(server_cert.public_bytes(serialization.Encoding.PEM))
     return get_cert_status(certs_dir=cdir)
 
@@ -197,6 +205,7 @@ def ensure_local_certificates(
 def get_cert_status(certs_dir: Path | None = None) -> CertStatus:
     cdir = certs_dir or get_certs_dir()
     ca_cert_path = cdir / "job-radar-ca.crt"
+    ca_key_path = cdir / "job-radar-ca.key"
     server_cert_path = cdir / "job-radar-server.crt"
     server_key_path = cdir / "job-radar-server.key"
 
@@ -221,6 +230,14 @@ def get_cert_status(certs_dir: Path | None = None) -> CertStatus:
     except x509.ExtensionNotFound:
         pass
 
+    srv_ok, srv_msg = verify_acl_restricted(server_key_path)
+    if ca_key_path.exists():
+        ca_ok, ca_msg = verify_acl_restricted(ca_key_path)
+    else:
+        ca_ok, ca_msg = True, "CA key absent"
+    acl_ok = srv_ok and ca_ok
+    acl_msg = srv_msg if not srv_ok else ca_msg
+
     return CertStatus(
         exists=True,
         ca_cert_path=str(ca_cert_path),
@@ -231,4 +248,6 @@ def get_cert_status(certs_dir: Path | None = None) -> CertStatus:
         san_ips=san_ips,
         not_after=cert.not_valid_after_utc.isoformat(),
         is_valid_now=valid,
+        keys_acl_ok=acl_ok,
+        keys_acl_message=acl_msg,
     )

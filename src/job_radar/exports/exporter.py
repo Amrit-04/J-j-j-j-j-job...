@@ -131,6 +131,7 @@ def export_rss(
     title: str = "Job Radar India Feed",
     link: str = "http://127.0.0.1:8765/",
     description: str = "Normalized Indian technology job opportunities discovered by Job Radar.",
+    total_count: int | None = None,
 ) -> str:
     """Generate a valid RSS 2.0 feed with stable GUIDs and structured jr:* fields for Dossier."""
     ET.register_namespace("jr", _JR_NS)
@@ -142,6 +143,8 @@ def export_rss(
     ET.SubElement(channel, "link").text = link
     ET.SubElement(channel, "description").text = description
     ET.SubElement(channel, "lastBuildDate").text = format_datetime(dt.datetime.now(dt.UTC))
+    if total_count is not None:
+        ET.SubElement(channel, f"{{{_JR_NS}}}total").text = str(total_count)
 
     for job in jobs:
         item = ET.SubElement(channel, "item")

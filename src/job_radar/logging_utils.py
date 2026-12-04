@@ -1,10 +1,12 @@
-"""Structured logging setup that never logs secrets or tokens."""
+"""Structured logging setup that never logs secrets and supports headless pythonw.exe."""
 
 from __future__ import annotations
 
 import logging
 import re
+import sys
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from job_radar.config import get_logs_dir
 
@@ -31,7 +33,25 @@ class RedactingFilter(logging.Filter):
         return True
 
 
-def configure_logging(level: int = logging.INFO, *, log_to_file: bool = True) -> logging.Logger:
+def redirect_headless_stdio(log_filename: str = "startup.log") -> Path:
+    """Ensure stdout/stderr are backed by a persistent log file when running under pythonw.exe."""
+    log_path = get_logs_dir() / log_filename
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    if sys.stdout is None or sys.stderr is None:
+        fh = open(log_path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        if sys.stdout is None:
+            sys.stdout = fh
+        if sys.stderr is None:
+            sys.stderr = fh
+    return log_path
+
+
+def configure_logging(
+    level: int = logging.INFO,
+    *,
+    log_to_file: bool = True,
+    log_filename: str = "job_radar.log",
+) -> logging.Logger:
     logger = logging.getLogger("job_radar")
     if logger.handlers:
         logger.setLevel(level)
@@ -44,13 +64,14 @@ def configure_logging(level: int = logging.INFO, *, log_to_file: bool = True) ->
     )
     redactor = RedactingFilter()
 
-    stream_handler = logging.StreamHandler()
-    stream_handler.setFormatter(formatter)
-    stream_handler.addFilter(redactor)
-    logger.addHandler(stream_handler)
+    if sys.stderr is not None:
+        stream_handler = logging.StreamHandler()
+        stream_handler.setFormatter(formatter)
+        stream_handler.addFilter(redactor)
+        logger.addHandler(stream_handler)
 
     if log_to_file:
-        log_file = get_logs_dir() / "job_radar.log"
+        log_file = get_logs_dir() / log_filename
         file_handler = RotatingFileHandler(
             log_file, maxBytes=2_000_000, backupCount=3, encoding="utf-8"
         )

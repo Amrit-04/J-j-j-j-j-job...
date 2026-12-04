@@ -144,12 +144,29 @@ _WORLDWIDE_RE = re.compile(
     r"(?<!\w)(worldwide|anywhere|global|globally|work from anywhere|all countries)(?!\w)",
     re.IGNORECASE,
 )
-_INDIA_REMOTE_RESTRICT_RE = re.compile(
-    r"(remote\s*[-–/]\s*india|india\s*\(?remote\)?|remote\s+(?:in|within|across)\s+india|anywhere in india|wfh india)",
+_INDIA_REMOTE_LOC_RE = re.compile(
+    r"(remote\s*[-–/]\s*india|india\s*\(?remote\)?|remote\s+(?:in|within|across|from)\s+india|anywhere\s+in\s+india|wfh\s+india)",
+    re.IGNORECASE,
+)
+_INDIA_WORK_ELIGIBILITY_DESC_RE = re.compile(
+    r"(?:"
+    r"remote\s*[-–/]\s*india"
+    r"|remote\s+(?:in|within|across|from)\s+india"
+    r"|anywhere\s+in\s+india"
+    r"|wfh\s+(?:in\s+)?india"
+    r"|(?:open|available|eligible|hiring|accepting\s+applications|authorized\s+to\s+work|based)\s+(?:to\s+(?:candidates|applicants)\s+)?(?:in|within|from)\s+india"
+    r"|including\s+india\b"
+    r"|india\s+(?:eligible|remote)"
+    r"|(?:eligible\s+countries|work\s+location|location\s+requirements?)\s*:\s*[^\n.]*\bindia\b"
+    r")",
     re.IGNORECASE,
 )
 _FOREIGN_ONLY_REMOTE_RE = re.compile(
-    r"(?:us|usa|u\.s\.|uk|eu|europe|emea|americas|north america|latam|canada|australia)\s*(?:only|based|remote)|remote\s*[-–(]\s*(?:us|usa|u\.s\.|uk|eu|europe|emea|americas|north america|latam|canada|apac excluding india)",
+    r"(?:"
+    r"(?:us|usa|u\.s\.|united\s+states|uk|united\s+kingdom|eu|europe|emea|americas|north\s+america|latam|canada|australia)\s*(?:only|based|remote)"
+    r"|remote\s*[-–(/]\s*(?:us|usa|u\.s\.|uk|eu|europe|emea|americas|north\s+america|latam|canada|australia|apac\s+excluding\s+india)\b"
+    r"|(?:must|should|required\s+to)\s+(?:be\s+)?(?:located|based|residing|authorized\s+to\s+work)\s+in\s+(?:the\s+)?(?:us|usa|u\.s\.|united\s+states|uk|united\s+kingdom|eu|europe|canada|australia)\b"
+    r")",
     re.IGNORECASE,
 )
 _APAC_RE = re.compile(r"(?<!\w)(apac|asia[- ]pacific|south asia)(?!\w)", re.IGNORECASE)
@@ -171,11 +188,12 @@ def analyze_location_and_remote(
     description_text: str | None = None,
     *,
     is_remote_hint: bool | None = None,
-    company_country: str | None = None,
+    company_country: str | None = None,  # Retained for caller compatibility; never sets eligibility
 ) -> LocationAnalysis:
-    """Classify Indian city/state, remote eligibility, and genuine India eligibility."""
+    """Classify Indian city/state, remote eligibility, and India eligibility without unsupported inference."""
+    _ = company_country
     loc = (location or "").strip()
-    desc_snippet = (description_text or "")[:2500]
+    desc_snippet = (description_text or "")[:3000]
     loc_lower = loc.lower()
 
     city: str | None = None
@@ -200,7 +218,6 @@ def analyze_location_and_remote(
     if has_india_in_loc:
         country = "IN"
 
-    # Check if location explicitly mentions a non-India country/city (e.g., "San Francisco, CA" or "London, UK")
     foreign_loc_hits = [
         region
         for region in _NON_INDIA_REGIONS
@@ -211,16 +228,15 @@ def analyze_location_and_remote(
     is_onsite = bool(_ONSITE_RE.search(loc))
     is_remote_loc = bool(_REMOTE_RE.search(loc)) or (is_remote_hint is True)
     is_worldwide = bool(_WORLDWIDE_RE.search(loc))
-    is_india_remote_explicit = bool(_INDIA_REMOTE_RESTRICT_RE.search(loc)) or bool(
-        _INDIA_REMOTE_RESTRICT_RE.search(desc_snippet)
-    )
+    is_india_remote_loc = bool(_INDIA_REMOTE_LOC_RE.search(loc))
+    has_explicit_india_eligibility_in_desc = bool(_INDIA_WORK_ELIGIBILITY_DESC_RE.search(desc_snippet))
     is_foreign_only = bool(_FOREIGN_ONLY_REMOTE_RE.search(loc)) or bool(
         _FOREIGN_ONLY_REMOTE_RE.search(desc_snippet)
     )
 
-    # Determine remote_eligibility and india_eligible conservatively
+    # 1. Explicit India / Indian city in posting location
     if has_india_in_loc:
-        if is_india_remote_explicit or (is_remote_loc and not is_hybrid and not is_onsite):
+        if is_india_remote_loc or (is_remote_loc and not is_hybrid and not is_onsite):
             return LocationAnalysis(
                 city=city,
                 state=state,
@@ -228,7 +244,7 @@ def analyze_location_and_remote(
                 is_remote=True,
                 remote_eligibility=RemoteEligibility.REMOTE_INDIA,
                 india_eligible=True,
-                india_eligibility_reason="Location/remote eligibility explicitly includes India",
+                india_eligibility_reason="Confirmed: remote role explicitly eligible in India",
             )
         if is_hybrid:
             return LocationAnalysis(
@@ -238,7 +254,7 @@ def analyze_location_and_remote(
                 is_remote=False,
                 remote_eligibility=RemoteEligibility.HYBRID,
                 india_eligible=True,
-                india_eligibility_reason=f"Hybrid role in {city or state or 'India'}",
+                india_eligibility_reason=f"Confirmed: hybrid role in {city or state or 'India'}",
             )
         if is_onsite or city or state:
             return LocationAnalysis(
@@ -248,7 +264,7 @@ def analyze_location_and_remote(
                 is_remote=False if is_remote_hint is None else is_remote_hint,
                 remote_eligibility=RemoteEligibility.ON_SITE,
                 india_eligible=True,
-                india_eligibility_reason=f"Location in {city or state or 'India'}",
+                india_eligibility_reason=f"Confirmed: location in {city or state or 'India'}",
             )
         return LocationAnalysis(
             city=city,
@@ -257,21 +273,22 @@ def analyze_location_and_remote(
             is_remote=is_remote_hint,
             remote_eligibility=RemoteEligibility.UNKNOWN,
             india_eligible=True,
-            india_eligibility_reason="India mentioned in location",
+            india_eligibility_reason="Confirmed: India explicitly named in location",
         )
 
-    # Location does NOT explicitly name India or an Indian city
+    # 2. Explicit foreign-only restrictions (even if worldwide is also claimed)
     if is_foreign_only:
         return LocationAnalysis(
             city=None,
             state=None,
             country=None,
-            is_remote=True,
+            is_remote=True if is_remote_loc else (False if is_onsite else None),
             remote_eligibility=RemoteEligibility.REMOTE_REGION,
             india_eligible=False,
-            india_eligibility_reason="Remote restricted to non-India region",
+            india_eligibility_reason="Not eligible: restricted to non-India country or region",
         )
 
+    # 3. Non-India physical/regional location (e.g. "London, UK", "San Francisco, CA")
     if foreign_loc_hits and not is_worldwide:
         return LocationAnalysis(
             city=None,
@@ -282,31 +299,20 @@ def analyze_location_and_remote(
                 RemoteEligibility.REMOTE_REGION if is_remote_loc else RemoteEligibility.ON_SITE
             ),
             india_eligible=False,
-            india_eligibility_reason=f"Non-India location ({foreign_loc_hits[0]})",
+            india_eligibility_reason=f"Not eligible: non-India location ({foreign_loc_hits[0]})",
         )
 
+    # 4. Worldwide / global remote
     if is_worldwide:
-        # Careful: do not blindly mark worldwide as India-eligible if description restricts to US/EU
-        if is_foreign_only:
+        if has_explicit_india_eligibility_in_desc:
             return LocationAnalysis(
                 city=None,
                 state=None,
                 country=None,
                 is_remote=True,
-                remote_eligibility=RemoteEligibility.REMOTE_REGION,
-                india_eligible=False,
-                india_eligibility_reason="Claims global/remote but restricted to specific foreign regions",
-            )
-        # Check if India or global async hiring is corroborated, else mark eligible with caveat
-        if _INDIA_WORD_RE.search(desc_snippet):
-            return LocationAnalysis(
-                city=None,
-                state=None,
-                country="IN",
-                is_remote=True,
-                remote_eligibility=RemoteEligibility.REMOTE_INDIA,
+                remote_eligibility=RemoteEligibility.REMOTE_WORLDWIDE,
                 india_eligible=True,
-                india_eligibility_reason="Worldwide remote listing explicitly mentions India",
+                india_eligibility_reason="Confirmed: worldwide remote explicitly permitting India",
             )
         return LocationAnalysis(
             city=None,
@@ -315,23 +321,34 @@ def analyze_location_and_remote(
             is_remote=True,
             remote_eligibility=RemoteEligibility.REMOTE_WORLDWIDE,
             india_eligible=None,
-            india_eligibility_reason="Remote worldwide listed; India tax/payroll eligibility unconfirmed",
+            india_eligibility_reason="Unconfirmed: worldwide remote listed without explicit India eligibility",
         )
 
+    # 5. APAC / South Asia remote
     if _APAC_RE.search(loc) and is_remote_loc:
+        if has_explicit_india_eligibility_in_desc:
+            return LocationAnalysis(
+                city=None,
+                state=None,
+                country=None,
+                is_remote=True,
+                remote_eligibility=RemoteEligibility.REMOTE_REGION,
+                india_eligible=True,
+                india_eligibility_reason="Confirmed: APAC remote role explicitly permitting India",
+            )
         return LocationAnalysis(
             city=None,
             state=None,
             country=None,
             is_remote=True,
             remote_eligibility=RemoteEligibility.REMOTE_REGION,
-            india_eligible=True if _INDIA_WORD_RE.search(desc_snippet) else None,
-            india_eligibility_reason="APAC remote role; verify India eligibility",
+            india_eligible=None,
+            india_eligibility_reason="Unconfirmed: APAC remote listed without explicit India eligibility",
         )
 
+    # 6. Unqualified remote ("Remote") -> only confirmed if posting text explicitly establishes India remote eligibility
     if is_remote_loc:
-        # Unqualified "Remote" without country -> do NOT assume India unless company_country == IN and description mentions India
-        if is_india_remote_explicit:
+        if has_explicit_india_eligibility_in_desc:
             return LocationAnalysis(
                 city=None,
                 state=None,
@@ -339,17 +356,7 @@ def analyze_location_and_remote(
                 is_remote=True,
                 remote_eligibility=RemoteEligibility.REMOTE_INDIA,
                 india_eligible=True,
-                india_eligibility_reason="Remote within India stated in description",
-            )
-        if company_country == "IN" and not foreign_loc_hits:
-            return LocationAnalysis(
-                city=None,
-                state=None,
-                country="IN",
-                is_remote=True,
-                remote_eligibility=RemoteEligibility.REMOTE_INDIA,
-                india_eligible=True,
-                india_eligibility_reason="India-headquartered company remote role",
+                india_eligibility_reason="Confirmed: posting description explicitly permits remote work from India",
             )
         return LocationAnalysis(
             city=None,
@@ -358,10 +365,11 @@ def analyze_location_and_remote(
             is_remote=True,
             remote_eligibility=RemoteEligibility.UNKNOWN,
             india_eligible=None,
-            india_eligibility_reason="Remote eligibility region unspecified; not assumed India-eligible",
+            india_eligibility_reason="Unconfirmed: remote listed with no eligible country stated",
         )
 
-    if not loc and company_country == "IN":
+    # 7. Missing or ambiguous location -> check explicit posting evidence only (never company HQ)
+    if has_explicit_india_eligibility_in_desc:
         return LocationAnalysis(
             city=None,
             state=None,
@@ -369,7 +377,7 @@ def analyze_location_and_remote(
             is_remote=is_remote_hint,
             remote_eligibility=RemoteEligibility.UNKNOWN,
             india_eligible=True,
-            india_eligibility_reason="Location omitted; India-based company",
+            india_eligibility_reason="Confirmed: posting description explicitly states India work eligibility",
         )
 
     return LocationAnalysis(
@@ -379,7 +387,11 @@ def analyze_location_and_remote(
         is_remote=is_remote_hint,
         remote_eligibility=RemoteEligibility.UNKNOWN,
         india_eligible=None,
-        india_eligibility_reason="Location unclear",
+        india_eligibility_reason=(
+            "Unconfirmed: missing location information"
+            if not loc
+            else "Unconfirmed: location unclear and India eligibility not stated"
+        ),
     )
 
 

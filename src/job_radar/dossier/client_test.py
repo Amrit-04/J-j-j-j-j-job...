@@ -29,6 +29,7 @@ class DossierTestResult:
     dossier_status: str
     message: str
     sample_titles: list[str]
+    total_available: int | None = None
 
 
 def test_dossier_connection(
@@ -55,6 +56,7 @@ def test_dossier_connection(
     auth_succeeded = False
     rss_valid = False
     items_returned = 0
+    total_available: int | None = None
     guids_unique = False
     sample_titles: list[str] = []
     dossier_reachable = False
@@ -116,6 +118,9 @@ def test_dossier_connection(
                 channel = root.find("channel")
                 if channel is not None:
                     rss_valid = True
+                    total_text = channel.findtext("{https://job-radar.selfhosted.invalid/ns/1.0}total")
+                    if total_text and total_text.isdigit():
+                        total_available = int(total_text)
                     items = channel.findall("item")
                     items_returned = len(items)
                     guids = [
@@ -162,4 +167,5 @@ def test_dossier_connection(
         dossier_status=dossier_status,
         message=msg,
         sample_titles=sample_titles,
+        total_available=total_available,
     )

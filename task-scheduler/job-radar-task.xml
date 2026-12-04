@@ -2,7 +2,7 @@
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Author>Job Radar</Author>
-    <Description>Runs Job Radar startup check on Windows boot/logon. Only scans on the first qualifying startup at or after 09:00 AM IST per calendar date.</Description>
+    <Description>Runs Job Radar startup check at user logon under normal user permissions. Evaluates actual OS boot time in Asia/Kolkata (>= 09:00 AM IST) and retries network readiness internally.</Description>
     <URI>\JobRadarDailyStartup</URI>
   </RegistrationInfo>
   <Triggers>
@@ -10,10 +10,6 @@
       <Enabled>true</Enabled>
       <Delay>PT15S</Delay>
     </LogonTrigger>
-    <BootTrigger>
-      <Enabled>true</Enabled>
-      <Delay>PT30S</Delay>
-    </BootTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">
@@ -27,7 +23,7 @@
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <AllowHardTerminate>true</AllowHardTerminate>
     <StartWhenAvailable>false</StartWhenAvailable>
-    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
     <IdleSettings>
       <StopOnIdleEnd>false</StopOnIdleEnd>
       <RestartOnIdle>false</RestartOnIdle>

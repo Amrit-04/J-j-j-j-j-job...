@@ -17,6 +17,12 @@ class AppConfig(BaseModel):
     timezone: str = "Asia/Kolkata"
     startup_min_hour: int = 9
     startup_min_minute: int = 0
+    network_check_retries: int = 3
+    network_check_delay_seconds: float = 5.0
+    network_check_timeout_seconds: float = 3.0
+    network_check_host: str = "boards-api.greenhouse.io"
+    network_check_port: int = 443
+    # Default data dir is %LOCALAPPDATA%\JobRadar unless JOB_RADAR_HOME is set
     dashboard_host: str = "127.0.0.1"
     dashboard_port: int = 8765
 
@@ -43,7 +49,9 @@ class DossierConfig(BaseModel):
     dossier_url: str = "http://localhost:3001"
     portal_id: str = "JOB_RADAR"
     portal_name: str = "Job Radar India"
-    portal_version: str = "1.0.0"
+    portal_version: str = "1.1.0"
+    feed_page_size: int = 50
+    feed_max_results: int = 2000
     max_feed_items: int = 150
 
 

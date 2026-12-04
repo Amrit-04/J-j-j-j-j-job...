@@ -19,8 +19,14 @@
           {% else %}
             <span class="badge badge-red">Missing / Invalid</span>
           {% endif %}
+          {% if cert_status.keys_acl_ok %}
+            <span class="badge badge-green">Key ACL Restricted</span>
+          {% else %}
+            <span class="badge badge-red">Key ACL Permissive</span>
+          {% endif %}
           <div class="muted mt-1">SAN DNS: {{ cert_status.san_dns | join(', ') }}</div>
           <div class="muted">CA Cert: <code>{{ cert_status.ca_cert_path }}</code></div>
+          <div class="muted">Pagination: <code>offset</code> / <code>limit={{ cfg.feed_page_size }}</code> (max {{ cfg.feed_max_results }}, <code>jr:total</code>)</div>
         </td>
       </tr>
       <tr>

@@ -20,6 +20,7 @@ class DiscoveryResult:
         default_factory=lambda: SourceHealth(source_key="unknown", adapter="unknown")
     )
     not_modified: bool = False
+    authoritative: bool = False
     etag: str | None = None
     last_modified: str | None = None
 

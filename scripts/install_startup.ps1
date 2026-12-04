@@ -14,13 +14,16 @@ if (-not (Test-Path $PythonExe)) {
 }
 
 $CurrentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-Write-Output "[i] Registering Task Scheduler job '$TaskName' for user '$CurrentUser'..."
+Write-Output "[i] Registering user-level Task Scheduler job '$TaskName' for '$CurrentUser'..."
 
 $Action = New-ScheduledTaskAction `
     -Execute $PythonExe `
     -Argument "-m job_radar.cli startup" `
     -WorkingDirectory $ProjectRoot
 
+# Normal user-level task runs on first user logon after a qualifying boot.
+# Job Radar evaluates the actual OS boot timestamp via psutil.boot_time()
+# and manages network readiness retries internally (no RunOnlyIfNetworkAvailable gate).
 $LogonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser
 $LogonTrigger.Delay = "PT15S"
 
@@ -28,43 +31,22 @@ $Settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
     -MultipleInstances IgnoreNew `
-    -ExecutionTimeLimit (New-TimeSpan -Minutes 20) `
-    -RunOnlyIfNetworkAvailable
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 20)
 
 $Principal = New-ScheduledTaskPrincipal `
     -UserId $CurrentUser `
     -LogonType Interactive `
     -RunLevel Limited
 
-$RegisteredWithBoot = $false
-try {
-    $BootTrigger = New-ScheduledTaskTrigger -AtStartup
-    $BootTrigger.Delay = "PT30S"
-    Register-ScheduledTask `
-        -TaskName $TaskName `
-        -Action $Action `
-        -Trigger @($LogonTrigger, $BootTrigger) `
-        -Settings $Settings `
-        -Principal $Principal `
-        -Description "Job Radar startup-triggered daily scan (first boot >= 09:00 AM IST)." `
-        -Force | Out-Null
-    $RegisteredWithBoot = $true
-}
-catch {
-    Write-Output "[*] Boot trigger requires elevation; registering current-user Logon trigger (still evaluates actual OS boot time via psutil.boot_time())."
-    Register-ScheduledTask `
-        -TaskName $TaskName `
-        -Action $Action `
-        -Trigger @($LogonTrigger) `
-        -Settings $Settings `
-        -Principal $Principal `
-        -Description "Job Radar startup-triggered daily scan (first boot >= 09:00 AM IST)." `
-        -Force | Out-Null
-}
+Register-ScheduledTask `
+    -TaskName $TaskName `
+    -Action $Action `
+    -Trigger @($LogonTrigger) `
+    -Settings $Settings `
+    -Principal $Principal `
+    -Description "Job Radar user-logon daily startup check (evaluates actual OS boot time >= 09:00 AM IST; logs to %LOCALAPPDATA%\JobRadar\logs\startup.log)." `
+    -Force | Out-Null
 
-if ($RegisteredWithBoot) {
-    Write-Output "[OK] Registered '$TaskName' with Boot + Logon triggers (normal user InteractiveToken)."
-} else {
-    Write-Output "[OK] Registered '$TaskName' with Logon trigger (normal user InteractiveToken)."
-}
+Write-Output "[OK] Registered '$TaskName' with AtLogOn trigger (InteractiveToken, LeastPrivilege)."
+Write-Output "[i] Note: Runs at first user logon after boot; checks actual OS boot time and logs to %LOCALAPPDATA%\JobRadar\logs\startup.log."
 exit 0

@@ -15,11 +15,11 @@ Job Radar only collects from legitimate, authorized public APIs, permitted feeds
 
 ## Verified Company Registry (`config/companies.json`)
 
-The registry ships with **42 verified public boards** checked live on **2026-12-04** across Greenhouse (32), Lever (5), and Ashby (5), covering Indian fintech, SaaS, AI startups, product teams, infrastructure vendors, and quantitative trading firms hiring in India.
+The registry retains **42 verified public boards** checked live across Greenhouse (32), Lever (5), and Ashby (5), covering Indian fintech, SaaS, AI startups, product teams, infrastructure vendors, and quantitative trading firms hiring in India.
+
+Run `job-radar sources` to list all enabled and disabled boards, and `job-radar sources validate` to verify endpoint responses, response structure, HTTP status codes, and a summary grouped by ATS provider. Empty-but-valid boards are reported as `healthy` (`jobs_found = 0`).
 
 ## Indian Job Portals Feasibility Assessment
-
-Checked against each portal's public documentation, `robots.txt`, and access controls on **2026-12-04**:
 
 | Portal | Public API | Public Feed | Automated Access Permitted | Email Alert Import | Redistribution / Storage Notes | Status |
 |---|---|---|---|---|---|---|
@@ -35,5 +35,5 @@ Checked against each portal's public documentation, `robots.txt`, and access con
 For any of the portals above, subscribe to official job-alert emails in your mail client, save relevant alerts as `.eml` files, and run:
 
 ```powershell
-job-radar import-emails path\to\alerts\
+.\.venv\Scripts\job-radar.exe import-emails path\to\alerts\
 ```

@@ -14,7 +14,9 @@ from job_radar.security.tokens import (
 )
 from job_radar.security.url_safety import (
     canonicalize_url,
+    is_public_ip,
     is_safe_http_url,
+    resolve_and_validate_host,
     validate_remote_https_url,
 )
 
@@ -26,7 +28,9 @@ __all__ = [
     "get_cert_status",
     "get_dossier_token",
     "html_to_plain_text",
+    "is_public_ip",
     "is_safe_http_url",
+    "resolve_and_validate_host",
     "rotate_dossier_token",
     "sanitize_html",
     "validate_remote_https_url",

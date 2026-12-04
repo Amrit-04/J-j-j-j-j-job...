@@ -1,4 +1,4 @@
-# Database Schema & Lifecycle
+# Database Schema, Reconciliation & Pagination
 
 Job Radar stores all state in a local SQLite database using WAL mode (`PRAGMA journal_mode=WAL;`), foreign keys (`PRAGMA foreign_keys=ON;`), and explicit versioned migrations in `src/job_radar/database/migrations.py`.
 
@@ -31,9 +31,19 @@ Job Radar stores all state in a local SQLite database using WAL mode (`PRAGMA jo
 4. Location compatibility guard (prevents merging Bengaluru and Mumbai openings with the same title)
 5. `(normalized_company, description_fingerprint)` with location compatibility check
 
-## Safe Expiration Rules
+## Safe Authoritative Empty-Response Reconciliation
 
-- A failed HTTP request or source timeout **never** marks existing jobs as expired or deletes them.
-- Only when a source returns a healthy non-304 response are missing postings from that source incremented (`missing_scan_count`).
-- After `potentially_expired_after_missing_scans` (default `2`), status transitions to `POTENTIALLY_EXPIRED`.
-- After `expired_after_missing_scans` (default `4`), status transitions to `EXPIRED`.
+- Reconciliation runs in a second pass after all sources in a scan have been upserted, and **only** for sources whose `DiscoveryResult` has `authoritative=True`, `not_modified=False`, and `health.status == "healthy"`.
+- A valid empty list (`[]`) from an authoritative API (e.g., Greenhouse/Lever/Ashby returning zero jobs with HTTP 200 and valid schema) **does** advance the consecutive-missing-scan lifecycle.
+- Failed requests, timeouts, malformed JSON/XML, unexpected payload shapes, `304 Not Modified` responses, and partial pagination failures set `authoritative=False` and **never** expire or delete existing jobs.
+- Lifecycle transitions:
+  1. 1st authoritative absence: job retained (`missing_scan_count = 1`).
+  2. 2nd consecutive authoritative absence (`potentially_expired_after_missing_scans = 2`): transitions to `POTENTIALLY_EXPIRED`.
+  3. 4th consecutive authoritative absence (`expired_after_missing_scans = 4`): transitions to `EXPIRED`.
+  4. Reappearing job: resets `missing_scan_count = 0` and restores `EXISTING` status.
+
+## Deterministic Pagination & Filtering
+
+- `JobRepository.count_jobs()` and `JobRepository.query_jobs()` share the exact `_build_job_filters()` builder so totals and paginated slices never diverge.
+- Ordering is deterministic (`sort_score DESC, COALESCE(j.posted_at, j.first_seen_at) DESC, j.id DESC`), guaranteeing stable page boundaries.
+- When `remote_only=True`, city filtering is not applied to remote postings and on-site/hybrid roles are excluded, matching Dossier's own `fitsLocally` semantics.

@@ -255,7 +255,20 @@ class RssFeedAdapter(SourceAdapter):
                 last_modified=resp.last_modified,
             )
 
+        root = _parse_with_defusedxml(resp.text)
+        valid_feed_root = root is not None and _local_tag(root.tag) in ("rss", "feed")
         raw_items = parse_feed_items(resp.text, default_company=self.company_name)
+
+        if not valid_feed_root and not raw_items:
+            health = self._record_health(
+                status=AdapterStatus.DEGRADED,
+                company=self.company_name,
+                board_identifier=self.feed_url,
+                http_status=resp.status_code,
+                message="Malformed or unrecognized RSS/Atom XML",
+            )
+            return DiscoveryResult(source_key=self.source_key, health=health, authoritative=False)
+
         jobs: list[NormalizedJob] = []
         for raw in raw_items:
             if not raw.get("title"):
@@ -279,6 +292,7 @@ class RssFeedAdapter(SourceAdapter):
             source_key=self.source_key,
             jobs=jobs,
             health=health,
+            authoritative=valid_feed_root,
             etag=resp.etag,
             last_modified=resp.last_modified,
         )

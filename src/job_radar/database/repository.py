@@ -289,13 +289,15 @@ class JobRepository:
             ):
                 return cand
 
-        # 5. Same company + identical description fingerprint + compatible location
+        # 5. Cross-source fallback: same company + identical description fingerprint + compatible location
         if job.description_fingerprint:
             fp_candidates = self.conn.execute(
                 "SELECT * FROM jobs WHERE normalized_company = ? AND description_fingerprint = ?",
                 (norm_co, job.description_fingerprint),
             ).fetchall()
             for cand in fp_candidates:
+                if cand["primary_source"] == job.source:
+                    continue
                 if locations_compatible(
                     job.city,
                     job.country,
@@ -742,7 +744,7 @@ class JobRepository:
             items.append(d)
         return items
 
-    def query_jobs(
+    def _build_job_filters(
         self,
         *,
         category: str | None = None,
@@ -761,9 +763,7 @@ class JobRepository:
         saved_only: bool = False,
         dismissed_only: bool = False,
         include_dismissed: bool = False,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[str], list[Any]]:
         where: list[str] = ["1=1"]
         params: list[Any] = []
 
@@ -784,13 +784,19 @@ class JobRepository:
             where.append("j.categories_json LIKE ?")
             params.append(f'%"{category}"%')
 
-        if city:
+        if remote_only:
+            # Exclude on-site and hybrid postings when remote_only is requested.
+            where.append(
+                "(j.remote_eligibility IN ('remote_india', 'remote_worldwide', 'remote_region') "
+                "OR (j.is_remote = 1 AND j.remote_eligibility NOT IN ('on_site', 'hybrid')))"
+            )
+
+        # Consistent with Dossier's fitsLocally semantics: do not apply a city filter
+        # to remote listings when remote_only is enabled.
+        if city and not remote_only:
             where.append("(LOWER(COALESCE(j.city, '')) LIKE ? OR LOWER(COALESCE(j.location, '')) LIKE ?)")
             term = f"%{city.strip().lower()}%"
             params.extend([term, term])
-
-        if remote_only:
-            where.append("(j.is_remote = 1 OR j.remote_eligibility IN ('remote_india', 'remote_worldwide', 'remote_region'))")
 
         if remote_eligibility:
             where.append("j.remote_eligibility = ?")
@@ -832,7 +838,6 @@ class JobRepository:
                 params.append(min_score)
 
         if search_text and search_text.strip():
-            # Multi-word search across title, company, skills, location, description
             words = [w.strip().lower() for w in search_text.strip().split() if w.strip()]
             for word in words[:8]:
                 like = f"%{word}%"
@@ -840,6 +845,90 @@ class JobRepository:
                     "(LOWER(j.title) LIKE ? OR LOWER(j.company) LIKE ? OR LOWER(COALESCE(j.location, '')) LIKE ? OR LOWER(j.skills_json) LIKE ? OR LOWER(COALESCE(j.description_text, '')) LIKE ?)"
                 )
                 params.extend([like, like, like, like, like])
+
+        return where, params
+
+    def count_jobs(
+        self,
+        *,
+        category: str | None = None,
+        city: str | None = None,
+        remote_only: bool = False,
+        remote_eligibility: str | None = None,
+        india_only: bool = False,
+        experience_max: float | None = None,
+        posted_within_days: int | None = None,
+        min_score: float | None = None,
+        company: str | None = None,
+        source: str | None = None,
+        status: str | None = None,
+        exclude_expired: bool = True,
+        search_text: str | None = None,
+        saved_only: bool = False,
+        dismissed_only: bool = False,
+        include_dismissed: bool = False,
+    ) -> int:
+        where, params = self._build_job_filters(
+            category=category,
+            city=city,
+            remote_only=remote_only,
+            remote_eligibility=remote_eligibility,
+            india_only=india_only,
+            experience_max=experience_max,
+            posted_within_days=posted_within_days,
+            min_score=min_score,
+            company=company,
+            source=source,
+            status=status,
+            exclude_expired=exclude_expired,
+            search_text=search_text,
+            saved_only=saved_only,
+            dismissed_only=dismissed_only,
+            include_dismissed=include_dismissed,
+        )
+        sql = f"SELECT COUNT(*) FROM jobs j WHERE {' AND '.join(where)}"
+        return int(self.conn.execute(sql, params).fetchone()[0])
+
+    def query_jobs(
+        self,
+        *,
+        category: str | None = None,
+        city: str | None = None,
+        remote_only: bool = False,
+        remote_eligibility: str | None = None,
+        india_only: bool = False,
+        experience_max: float | None = None,
+        posted_within_days: int | None = None,
+        min_score: float | None = None,
+        company: str | None = None,
+        source: str | None = None,
+        status: str | None = None,
+        exclude_expired: bool = True,
+        search_text: str | None = None,
+        saved_only: bool = False,
+        dismissed_only: bool = False,
+        include_dismissed: bool = False,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        where, params = self._build_job_filters(
+            category=category,
+            city=city,
+            remote_only=remote_only,
+            remote_eligibility=remote_eligibility,
+            india_only=india_only,
+            experience_max=experience_max,
+            posted_within_days=posted_within_days,
+            min_score=min_score,
+            company=company,
+            source=source,
+            status=status,
+            exclude_expired=exclude_expired,
+            search_text=search_text,
+            saved_only=saved_only,
+            dismissed_only=dismissed_only,
+            include_dismissed=include_dismissed,
+        )
 
         order_expr = (
             "COALESCE((SELECT ps.score FROM profile_scores ps WHERE ps.job_id = j.id AND ps.profile_id = ?), 0)"

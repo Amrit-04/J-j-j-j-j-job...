@@ -248,6 +248,7 @@ class LeverAdapter(SourceAdapter):
             source_key=self.source_key,
             jobs=all_jobs,
             health=health,
+            authoritative=True,
             etag=latest_etag,
             last_modified=latest_lm,
         )

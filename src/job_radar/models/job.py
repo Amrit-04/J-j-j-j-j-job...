@@ -87,6 +87,7 @@ class NormalizedJob(BaseModel):
     profile_scores: dict[str, ProfileScore] = Field(default_factory=dict)
 
     # Additional internal tracking fields (non-invented metadata)
+    company_country: str | None = None
     source_board: str | None = None
     description_fingerprint: str | None = None
     india_eligible: bool | None = None

@@ -223,6 +223,7 @@ class AshbyAdapter(SourceAdapter):
             source_key=self.source_key,
             jobs=jobs,
             health=health,
+            authoritative=True,
             etag=resp.etag,
             last_modified=resp.last_modified,
         )

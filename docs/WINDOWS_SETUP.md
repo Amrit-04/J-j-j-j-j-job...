@@ -1,76 +1,70 @@
-# Windows 11 Setup & Startup Scheduling Guide
+# Windows 11 Setup, Startup Scheduling & Secret ACLs
 
-Job Radar is built natively for **Windows 11** using Python 3.12 and Windows Task Scheduler. No Docker, WSL2, or permanent background daemon is required.
+Job Radar runs natively on **Windows 11** with Python 3.12 and Windows Task Scheduler. No Docker, WSL2, or permanent background daemon is required for Job Radar itself.
 
-## 1. Prerequisites
+## 1. Prerequisites & Installation
 
 - Windows 11 (64-bit)
 - Python 3.12 (`uv` or `python.org` Python 3.12)
 - PowerShell 5.1+
 
-## 2. Installation
-
 ```powershell
-cd C:\Users\amrit\.gemini\antigravity\scratch\job-radar
+# From the repository root
 uv venv --python 3.12 .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-```
-
-Verify the CLI:
-
-```powershell
 .\.venv\Scripts\job-radar.exe status
 ```
 
-## 3. Startup-Triggered Daily Scheduling (`09:00 AM IST`)
+## 2. Normal User-Level Startup Scheduling (`09:00 AM IST`)
 
-Job Radar evaluates the **actual OS boot timestamp** via `psutil.boot_time()` converted to `Asia/Kolkata`:
+Job Radar uses a normal user-level **AtLogOn** Windows Task Scheduler task (`InteractiveToken`, `LeastPrivilege`):
+- It does **not** require administrator privileges or a stored Windows password.
+- Because a normal user-level interactive task runs after user login, it starts at the **first user logon after a qualifying boot** (it does not run pre-login).
+- Job Radar evaluates the **actual OS boot timestamp** via `psutil.boot_time()` converted to `Asia/Kolkata`:
 
-| Windows Boot Time (IST) | Action |
+| Actual Windows Boot Time (IST) | Action |
 |---|---|
-| 07:00 AM | Skip scanning |
-| 08:45 AM (even if user logs in at 10:30 AM) | Skip scanning |
-| 09:00 AM | Scan once |
-| 10:30 AM | Scan once |
-| 02:00 PM after a scan already ran today | Skip scanning |
-| 08:00 PM without today's scan | Scan once |
-| Following day at 10:00 AM | Scan once |
-| Running continuously since yesterday's boot | Skip scanning |
+| 07:00 AM | Skip |
+| 08:45 AM (even if user logs in at 10:30 AM) | Skip |
+| 09:00 AM | Scan after first user logon |
+| 10:30 AM | Scan after first user logon |
+| 02:00 PM after an attempt already ran today | Skip |
+| 08:00 PM without today's attempt | Scan after first user logon |
+| Laptop remained running from yesterday | Skip |
+| Following day, qualifying boot | Scan once |
 
-### Install Task Scheduler Job (Normal User Permissions)
+### Bounded Network Readiness Retries
+
+The Task Scheduler configuration does **not** set `RunOnlyIfNetworkAvailable`. Instead, `job-radar startup` performs a bounded outbound TCP readiness probe (`network_check_host`, `network_check_port`, `network_check_retries: 3`, `network_check_delay_seconds: 5.0`, `network_check_timeout_seconds: 3.0` in `config/settings.yaml`):
+- If connectivity settles within retries, the scan runs normally.
+- If connectivity remains unavailable after all retries, Job Radar records `status = "network_unavailable"` with `counts_as_daily_attempt = 1` in `scan_runs`, logs the failure, and exits cleanly with code `4`—preventing infinite reboot retry loops.
+
+### Persistent Headless Logs
+
+Even when launched via `pythonw.exe` without a console window, `job-radar startup` redirects `stdout`, `stderr`, and unhandled exceptions to:
+- `%LOCALAPPDATA%\JobRadar\logs\startup.log`
+- `%LOCALAPPDATA%\JobRadar\logs\job_radar.log`
+
+### Install & Uninstall Task Scheduler Job
 
 ```powershell
 .\.venv\Scripts\job-radar.exe install-startup
-# Or directly:
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_startup.ps1
-```
-
-This registers `\JobRadarDailyStartup` using `InteractiveToken` (`LeastPrivilege` — no stored Windows password required). When executed without elevation, Windows registers the current-user `LogonTrigger` (which still checks actual OS boot time via `psutil.boot_time()`); when run elevated, it registers both `BootTrigger` and `LogonTrigger`.
-
-A template XML export is also provided in `task-scheduler/job-radar-task.xml`.
-
-### Uninstall Task Scheduler Job
-
-```powershell
+# Uninstall anytime:
 .\.venv\Scripts\job-radar.exe uninstall-startup
 ```
 
-## 4. Manual Scans & Dashboard
+Template XML is also provided in `task-scheduler/job-radar-task.xml`.
 
-Run a manual scan anytime (ignores the 9 AM boot gate while still acquiring the exclusive `ProcessLock`):
+## 3. Windows ACL Hardening for Secrets & Private Keys
 
-```powershell
-.\.venv\Scripts\job-radar.exe scan
-.\.venv\Scripts\job-radar.exe scan --force
-```
+Sensitive artifacts under `%LOCALAPPDATA%\JobRadar\` are restricted dynamically to the current Windows user SID (plus `SYSTEM`) with inheritance disabled (`/inheritance:r` via `icacls`):
+- `%LOCALAPPDATA%\JobRadar\secrets\` and `dossier_feed_token.txt`
+- `%LOCALAPPDATA%\JobRadar\certs\job-radar-ca.key`
+- `%LOCALAPPDATA%\JobRadar\certs\job-radar-server.key`
 
-Launch the local dashboard (`http://127.0.0.1:8765`) and Dossier HTTPS feed (`https://0.0.0.0:8443`):
+Both `get_dossier_token()` and the HTTPS server verify ACLs before reading private keys or tokens and fail safely with `PermissionError` / `InsecureSecretError` if permissive principals (`Everyone`, `Users`, `Authenticated Users`) or inherited ACEs are detected.
 
-```powershell
-.\.venv\Scripts\job-radar.exe dashboard
-```
-
-## 5. Data Storage
+## 4. Data Storage
 
 - Default path: `%LOCALAPPDATA%\JobRadar\`
 - Override via environment variable: `JOB_RADAR_HOME`

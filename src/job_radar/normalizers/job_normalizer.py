@@ -209,6 +209,7 @@ def normalize_job(
         update={
             "title": re.sub(r"\s+", " ", job.title).strip(),
             "company": re.sub(r"\s+", " ", job.company).strip(),
+            "company_country": job.company_country or company_country,
             "canonical_url": canon_url,
             "description_html": clean_html,
             "description_text": plain_text,

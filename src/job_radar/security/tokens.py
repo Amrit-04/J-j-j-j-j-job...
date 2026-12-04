@@ -1,28 +1,38 @@
-"""Bearer token generation, storage, rotation, and constant-time validation."""
+"""Bearer token generation, storage, rotation, ACL checks, and constant-time validation."""
 
 from __future__ import annotations
 
-import contextlib
 import hmac
 import os
 import secrets
 from pathlib import Path
 
 from job_radar.config import get_secrets_dir
+from job_radar.security.windows_acl import restrict_to_current_user, verify_acl_restricted
+
+
+class InsecureSecretError(PermissionError):
+    """Raised when a secret or private-key file has unexpectedly permissive ACLs."""
 
 
 def _token_path() -> Path:
     return get_secrets_dir() / "dossier_feed_token.txt"
 
 
-def get_dossier_token() -> str | None:
-    """Read the persisted Dossier bearer token, or return None if not generated yet."""
+def get_dossier_token(*, enforce_acl: bool = True) -> str | None:
+    """Read the persisted Dossier bearer token, failing safely if ACLs are permissive."""
     env_override = os.environ.get("JOB_RADAR_DOSSIER_TOKEN")
     if env_override:
         return env_override.strip()
     path = _token_path()
     if not path.exists():
         return None
+    if enforce_acl:
+        ok, reason = verify_acl_restricted(path)
+        if not ok:
+            raise InsecureSecretError(
+                f"Refusing to read Dossier bearer token with insecure permissions: {reason}"
+            )
     token = path.read_text(encoding="utf-8").strip()
     return token or None
 
@@ -36,13 +46,15 @@ def ensure_dossier_token() -> str:
 
 
 def rotate_dossier_token() -> str:
-    """Generate and persist a fresh cryptographic bearer token for Dossier feed access."""
+    """Generate and persist a fresh cryptographic bearer token with restricted Windows ACLs."""
     token = secrets.token_urlsafe(32)
+    secrets_dir = get_secrets_dir()
+    secrets_dir.mkdir(parents=True, exist_ok=True)
+    restrict_to_current_user(secrets_dir)
+
     path = _token_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(token + "\n", encoding="utf-8")
-    with contextlib.suppress(OSError):
-        os.chmod(path, 0o600)
+    restrict_to_current_user(path)
     return token
 
 

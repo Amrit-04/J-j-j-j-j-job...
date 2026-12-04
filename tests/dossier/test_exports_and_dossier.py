@@ -132,6 +132,12 @@ def test_dossier_portal_config_structure_and_no_secret_leak(tmp_path: Path) -> N
     assert data["countries"] == ["in"]
     assert data["search"]["url"] == "{base}/dossier/feed.xml"
     assert data["search"]["headers"]["Authorization"] == "Bearer {fields.token}"
+    assert data["search"]["paging"]["type"] == "offset"
+    assert data["search"]["paging"]["size"] == 50
+    assert data["search"]["paging"]["total"] == "rss.channel.jr:total"
+    assert data["search"]["paging"]["max"] == 2000
+    assert any(p["name"] == "offset" and p["value"] == "{offset}" for p in data["search"]["params"])
+    assert any(p["name"] == "limit" and p["value"] == "{size}" for p in data["search"]["params"])
     assert any(f["type"] == "server" for f in data["fields"])
     assert any(f["type"] == "secret" for f in data["fields"])
 
@@ -250,3 +256,189 @@ def test_real_https_tls_dossier_feed_connection(tmp_path: Path) -> None:
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)
+
+
+def test_dossier_remote_only_with_city_filter_and_mixed_dataset(tmp_path: Path) -> None:
+    db_path = init_db(tmp_path / "remote_city.db")
+    conn = open_connection(db_path)
+    profiles = load_profiles()
+    try:
+        repo = JobRepository(conn)
+        dataset = [
+            NormalizedJob(
+                external_id="m-1",
+                source="greenhouse",
+                company="Groww",
+                title="Backend Engineer",
+                location="Bengaluru, India",
+                description_text="Go and PostgreSQL on-site in Bengaluru.",
+                application_url="https://jobs.example/m-1",
+            ),
+            NormalizedJob(
+                external_id="m-2",
+                source="greenhouse",
+                company="Druva",
+                title="Backend Engineer",
+                location="Pune, India",
+                description_text="Go and PostgreSQL on-site in Pune.",
+                application_url="https://jobs.example/m-2",
+            ),
+            NormalizedJob(
+                external_id="m-3",
+                source="greenhouse",
+                company="Coinbase",
+                title="Backend Engineer",
+                location="Remote - India",
+                description_text="Go and Kafka remote across India.",
+                application_url="https://jobs.example/m-3",
+            ),
+            NormalizedJob(
+                external_id="m-4",
+                source="greenhouse",
+                company="GitLab",
+                title="Backend Engineer",
+                location="Remote - Worldwide",
+                description_text="Open to applicants in India. Go and PostgreSQL.",
+                application_url="https://jobs.example/m-4",
+            ),
+            NormalizedJob(
+                external_id="m-5",
+                source="greenhouse",
+                company="GlobalCo",
+                title="Backend Engineer",
+                location="Remote - Worldwide",
+                description_text="Async distributed team. Go and PostgreSQL.",
+                application_url="https://jobs.example/m-5",
+            ),
+            NormalizedJob(
+                external_id="m-6",
+                source="greenhouse",
+                company="USCo",
+                title="Backend Engineer",
+                location="Remote - US only",
+                description_text="US only Backend Engineer.",
+                application_url="https://jobs.example/m-6",
+            ),
+            NormalizedJob(
+                external_id="m-7",
+                source="greenhouse",
+                company="MysteryRemote",
+                title="Backend Engineer",
+                location="Remote",
+                description_text="Remote Backend Engineer with no country specified.",
+                application_url="https://jobs.example/m-7",
+            ),
+        ]
+        for j in dataset:
+            scored = score_and_classify_job(normalize_job(j), profiles)
+            repo.upsert_job(scored, source_key="greenhouse:mixed", scan_id=None)
+    finally:
+        conn.close()
+
+    token = ensure_dossier_token()
+    app = create_dossier_feed_app(db_path=db_path)
+    client = TestClient(app)
+
+    # 1. Remote-only + place=Bengaluru + country=in must return ONLY India-eligible remote roles
+    # (including remote roles without Bengaluru), excluding Pune/Bengaluru on-site, US-only,
+    # and unconfirmed worldwide/unspecified remote roles.
+    r_remote = client.get(
+        "/dossier/feed.xml",
+        params={
+            "keywords": "Backend Engineer",
+            "place": "Bengaluru",
+            "country": "in",
+            "remoteOnly": "true",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r_remote.status_code == 200
+    root_remote = ET.fromstring(r_remote.text)
+    returned_urls = {it.findtext("link") for it in root_remote.findall("./channel/item")}
+    assert returned_urls == {"https://jobs.example/m-3", "https://jobs.example/m-4"}
+
+    # 2. Remote-only disabled + place=Bengaluru + country=in preserves normal city filtering
+    r_city = client.get(
+        "/dossier/feed.xml",
+        params={
+            "keywords": "Backend Engineer",
+            "place": "Bengaluru",
+            "country": "in",
+            "remoteOnly": "false",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    root_city = ET.fromstring(r_city.text)
+    city_urls = {it.findtext("link") for it in root_city.findall("./channel/item")}
+    assert city_urls == {"https://jobs.example/m-1"}
+
+
+def test_dossier_offset_pagination_beyond_150_jobs(tmp_path: Path) -> None:
+    db_path = init_db(tmp_path / "paging.db")
+    conn = open_connection(db_path)
+    profiles = load_profiles()
+    total_seeded = 165
+    try:
+        repo = JobRepository(conn)
+        for i in range(total_seeded):
+            j = score_and_classify_job(
+                normalize_job(
+                    NormalizedJob(
+                        external_id=f"pg-{i:03d}",
+                        source="greenhouse",
+                        company="ScaleIndia",
+                        title=f"Backend Engineer {i:03d}",
+                        location="Bengaluru, India",
+                        description_text=f"Position #{i:03d}: Python, Go, PostgreSQL, Kafka.",
+                        application_url=f"https://boards.greenhouse.io/scale/jobs/{i}",
+                    )
+                ),
+                profiles,
+            )
+            repo.upsert_job(j, source_key="greenhouse:scale", scan_id=None)
+    finally:
+        conn.close()
+
+    token = ensure_dossier_token()
+    app = create_dossier_feed_app(db_path=db_path)
+    client = TestClient(app)
+
+    all_guids: list[str] = []
+    jr_ns = "{https://job-radar.selfhosted.invalid/ns/1.0}"
+    for offset, expected_len in [(0, 50), (50, 50), (100, 50), (150, 15), (200, 0)]:
+        # Auth must be enforced on every page
+        unauth = client.get("/dossier/feed.xml", params={"country": "in", "offset": offset, "limit": 50})
+        assert unauth.status_code == 401
+
+        resp = client.get(
+            "/dossier/feed.xml",
+            params={"country": "in", "offset": offset, "limit": 50},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 200
+        root = ET.fromstring(resp.text)
+        channel = root.find("channel")
+        assert channel is not None
+        assert channel.findtext(f"{jr_ns}total") == str(total_seeded)
+        items = channel.findall("item")
+        assert len(items) == expected_len
+        for it in items:
+            guid = (it.findtext("guid") or "").strip()
+            assert guid.startswith("job-radar:")
+            all_guids.append(guid)
+
+    # All 165 jobs retrieved across 4 pages with zero duplicates
+    assert len(all_guids) == total_seeded
+    assert len(set(all_guids)) == total_seeded
+
+    # Repeating page 1 returns identical stable GUIDs
+    repeat_resp = client.get(
+        "/dossier/feed.xml",
+        params={"country": "in", "offset": 0, "limit": 50},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    repeat_guids = [
+        (it.findtext("guid") or "").strip()
+        for it in ET.fromstring(repeat_resp.text).findall("./channel/item")
+    ]
+    assert repeat_guids == all_guids[:50]

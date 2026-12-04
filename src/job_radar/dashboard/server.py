@@ -45,6 +45,10 @@ async def serve_dashboard_and_dossier_async(
 
     if enable_https_feed:
         cert_status = ensure_local_certificates(extra_hosts=[cfg.dossier.dossier_target_host])
+        if not cert_status.keys_acl_ok:
+            raise PermissionError(
+                f"Refusing to start HTTPS server with insecure private key ACL: {cert_status.keys_acl_message}"
+            )
         dossier_app = create_dossier_feed_app(db_path=db_path or get_db_path())
         feed_config = uvicorn.Config(
             dossier_app,

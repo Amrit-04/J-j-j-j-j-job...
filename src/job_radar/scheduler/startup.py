@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import logging
+import socket
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,22 +20,56 @@ from job_radar.config import CompaniesRegistry, ProfilesConfig, Settings, load_s
 from job_radar.database import JobRepository, LockBusyError, ProcessLock, init_db, open_connection
 
 IST = ZoneInfo("Asia/Kolkata")
+logger = logging.getLogger("job_radar.scheduler")
+
+NetworkProbe = Callable[[str, int, float], bool]
 
 
 @dataclass
 class StartupDecision:
-    action: str  # "scanned" | "skipped_before_9am" | "skipped_prior_boot_day" | "skipped_already_attempted" | "skipped_lock_busy"
+    action: str  # "scanned" | "skipped_before_9am" | "skipped_prior_boot_day" | "skipped_already_attempted" | "skipped_lock_busy" | "network_unavailable" | "failed"
     reason: str
     boot_time_utc: dt.datetime
     boot_time_ist: dt.datetime
     now_ist: dt.datetime
     ist_date: str
     scan_summary: ScanSummary | None = None
+    network_attempts: int = 0
 
 
 def get_system_boot_timestamp() -> float:
     """Return actual OS boot time as a UTC epoch timestamp via psutil.boot_time()."""
     return float(psutil.boot_time())
+
+
+def default_network_probe(host: str, port: int, timeout_seconds: float) -> bool:
+    """Perform a bounded TCP connection test to verify outbound network readiness."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout_seconds):
+            return True
+    except OSError:
+        return False
+
+
+def wait_for_network_readiness(
+    probe_fn: NetworkProbe | None = None,
+    *,
+    host: str = "boards-api.greenhouse.io",
+    port: int = 443,
+    retries: int = 3,
+    delay_seconds: float = 5.0,
+    timeout_seconds: float = 3.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> tuple[bool, int]:
+    """Check network readiness with bounded retries and delays. Returns (ready, attempts_made)."""
+    fn = probe_fn or default_network_probe
+    total_attempts = max(1, retries + 1)
+    for attempt in range(1, total_attempts + 1):
+        if fn(host, port, timeout_seconds):
+            return True, attempt
+        if attempt < total_attempts and delay_seconds > 0:
+            sleep_fn(delay_seconds)
+    return False, total_attempts
 
 
 def evaluate_boot_eligibility(
@@ -95,6 +132,8 @@ def run_startup_check(
     *,
     boot_time_fn: Callable[[], float] = get_system_boot_timestamp,
     now_fn: Callable[[], dt.datetime] | None = None,
+    network_probe_fn: NetworkProbe | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
     db_path: Path | None = None,
     lock_path: Path | None = None,
     settings: Settings | None = None,
@@ -102,7 +141,7 @@ def run_startup_check(
     companies: CompaniesRegistry | None = None,
     adapters: list[SourceAdapter] | None = None,
 ) -> StartupDecision:
-    """Execute `job-radar startup`: boot-time check -> lock -> daily ledger -> bounded scan."""
+    """Execute `job-radar startup`: boot-time check -> lock -> daily ledger -> network readiness -> bounded scan."""
     cfg = settings or load_settings()
     now_utc = now_fn() if now_fn else dt.datetime.now(dt.UTC)
     boot_ts = boot_time_fn()
@@ -117,6 +156,7 @@ def run_startup_check(
     ist_date = now_ist.date().isoformat()
 
     if not eligible:
+        logger.info("Startup decision=%s: %s", status_code, reason)
         return StartupDecision(
             action=status_code,
             reason=reason,
@@ -130,6 +170,7 @@ def run_startup_check(
         lock = ProcessLock(lock_path)
         lock.acquire()
     except LockBusyError as exc:
+        logger.warning("Startup skipped due to active process lock: %s", exc)
         return StartupDecision(
             action="skipped_lock_busy",
             reason=str(exc),
@@ -146,19 +187,22 @@ def run_startup_check(
             repo = JobRepository(conn)
             existing_attempt = repo.has_daily_startup_attempt(ist_date)
             if existing_attempt:
+                msg = (
+                    f"Daily startup scan already attempted for {ist_date} "
+                    f"(scan #{existing_attempt['id']}, status={existing_attempt['status']})."
+                )
+                logger.info("Startup decision=skipped_already_attempted: %s", msg)
                 return StartupDecision(
                     action="skipped_already_attempted",
-                    reason=(
-                        f"Daily startup scan already attempted for {ist_date} "
-                        f"(scan #{existing_attempt['id']}, status={existing_attempt['status']})."
-                    ),
+                    reason=msg,
                     boot_time_utc=boot_utc,
                     boot_time_ist=boot_ist,
                     now_ist=now_ist,
                     ist_date=ist_date,
                 )
 
-            # Persist the daily attempt immediately so transient failures cannot trigger reboot retry loops
+            # Persist the daily attempt immediately so transient failures or offline boots
+            # cannot cause endless reboot/retry loops.
             scan_id = repo.create_scan_run(
                 trigger_type="startup",
                 ist_date=ist_date,
@@ -167,15 +211,86 @@ def run_startup_check(
                 counts_as_daily_attempt=True,
                 status="running",
             )
-            summary = asyncio.run(
-                execute_scan(
-                    scan_id=scan_id,
-                    repo=repo,
-                    settings=cfg,
-                    profiles=profiles,
-                    companies=companies,
-                    adapters=adapters,
+
+            ready, net_attempts = wait_for_network_readiness(
+                probe_fn=network_probe_fn,
+                host=cfg.app.network_check_host,
+                port=cfg.app.network_check_port,
+                retries=cfg.app.network_check_retries,
+                delay_seconds=cfg.app.network_check_delay_seconds,
+                timeout_seconds=cfg.app.network_check_timeout_seconds,
+                sleep_fn=sleep_fn,
+            )
+            if not ready:
+                err_msg = (
+                    f"Network unavailable after {net_attempts} readiness check attempt(s) "
+                    f"to {cfg.app.network_check_host}:{cfg.app.network_check_port}."
                 )
+                repo.finish_scan_run(
+                    scan_id,
+                    status="network_unavailable",
+                    sources_total=0,
+                    sources_succeeded=0,
+                    sources_failed=0,
+                    jobs_discovered=0,
+                    jobs_new=0,
+                    jobs_updated=0,
+                    jobs_expired=0,
+                    error_summary=err_msg,
+                )
+                logger.error("Startup scan #%s aborted: %s", scan_id, err_msg)
+                return StartupDecision(
+                    action="network_unavailable",
+                    reason=err_msg,
+                    boot_time_utc=boot_utc,
+                    boot_time_ist=boot_ist,
+                    now_ist=now_ist,
+                    ist_date=ist_date,
+                    network_attempts=net_attempts,
+                )
+
+            try:
+                summary = asyncio.run(
+                    execute_scan(
+                        scan_id=scan_id,
+                        repo=repo,
+                        settings=cfg,
+                        profiles=profiles,
+                        companies=companies,
+                        adapters=adapters,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("Unhandled exception during startup scan #%s", scan_id)
+                repo.finish_scan_run(
+                    scan_id,
+                    status="failed",
+                    sources_total=0,
+                    sources_succeeded=0,
+                    sources_failed=0,
+                    jobs_discovered=0,
+                    jobs_new=0,
+                    jobs_updated=0,
+                    jobs_expired=0,
+                    error_summary=f"Unhandled exception: {exc}",
+                )
+                return StartupDecision(
+                    action="failed",
+                    reason=f"Startup scan #{scan_id} failed with exception: {exc}",
+                    boot_time_utc=boot_utc,
+                    boot_time_ist=boot_ist,
+                    now_ist=now_ist,
+                    ist_date=ist_date,
+                    network_attempts=net_attempts,
+                )
+
+            logger.info(
+                "Startup scan #%s finished (%s): %s discovered, %s new, %s updated",
+                scan_id,
+                summary.status,
+                summary.jobs_discovered,
+                summary.jobs_new,
+                summary.jobs_updated,
             )
             return StartupDecision(
                 action="scanned",
@@ -185,6 +300,7 @@ def run_startup_check(
                 now_ist=now_ist,
                 ist_date=ist_date,
                 scan_summary=summary,
+                network_attempts=net_attempts,
             )
         finally:
             conn.close()

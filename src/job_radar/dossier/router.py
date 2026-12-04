@@ -41,7 +41,8 @@ def build_dossier_router(db_path: Path | None = None) -> APIRouter:
         remoteOnly: str = Query(default="", max_length=16),
         category: str = Query(default="", max_length=32),
         minScore: float | None = Query(default=None, ge=0.0, le=100.0),
-        limit: int | None = Query(default=None, ge=1, le=500),
+        offset: int = Query(default=0, ge=0, le=100_000),
+        limit: int | None = Query(default=None, ge=1, le=100),
         authorization: str | None = Header(default=None),
     ) -> Response:
         ensure_dossier_token()
@@ -53,29 +54,36 @@ def build_dossier_router(db_path: Path | None = None) -> APIRouter:
             )
 
         cfg = load_settings()
-        effective_limit = limit or cfg.dossier.max_feed_items
+        default_page_size = max(1, min(int(cfg.dossier.feed_page_size), 100))
+        effective_limit = min(limit, 100) if limit is not None else default_page_size
         days = _POSTED_WITHIN_DAYS.get(postedWithin.strip().lower())
         is_remote_only = remoteOnly.strip().lower() in ("true", "1", "yes")
         country_clean = country.strip().lower()
         india_only = country_clean == "in"
+        filter_kwargs = {
+            "category": category.strip() or None,
+            "city": place.strip() or None,
+            "remote_only": is_remote_only,
+            "india_only": india_only,
+            "posted_within_days": days,
+            "min_score": minScore,
+            "search_text": keywords.strip() or None,
+        }
 
         resolved_db = init_db(db_path or get_db_path())
         conn = open_connection(resolved_db)
         try:
             repo = JobRepository(conn)
+            total_matches = repo.count_jobs(**filter_kwargs)
             jobs = repo.query_jobs(
-                category=category.strip() or None,
-                city=place.strip() or None,
-                remote_only=is_remote_only,
-                india_only=india_only,
-                posted_within_days=days,
-                min_score=minScore,
-                search_text=keywords.strip() or None,
+                **filter_kwargs,
                 limit=effective_limit,
+                offset=offset,
             )
             query_summary = (
                 f"kw={keywords!r} place={place!r} country={country!r} "
-                f"postedWithin={postedWithin!r} remoteOnly={is_remote_only}"
+                f"postedWithin={postedWithin!r} remoteOnly={is_remote_only} "
+                f"offset={offset} limit={effective_limit}"
             )
             repo.log_dossier_request(
                 query_summary=query_summary,
@@ -91,6 +99,7 @@ def build_dossier_router(db_path: Path | None = None) -> APIRouter:
             title=cfg.dossier.portal_name,
             link=feed_url,
             description="Query-filtered Indian technology job postings from Job Radar.",
+            total_count=total_matches,
         )
         return Response(
             content=xml_text,

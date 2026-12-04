@@ -29,11 +29,12 @@ from job_radar.dashboard.server import run_dashboard_server
 from job_radar.database import JobRepository, LockBusyError, init_db, open_connection
 from job_radar.dossier import test_dossier_connection, write_dossier_portal_config
 from job_radar.exports import export_atom, export_csv, export_json, export_rss
-from job_radar.logging_utils import configure_logging
+from job_radar.logging_utils import configure_logging, redirect_headless_stdio
 from job_radar.scheduler import run_startup_check
 from job_radar.scoring import score_and_classify_job
 from job_radar.security.certs import ensure_local_certificates, get_cert_status
 from job_radar.security.tokens import ensure_dossier_token, rotate_dossier_token
+from job_radar.security.windows_acl import verify_acl_restricted
 
 app = typer.Typer(
     name="job-radar",
@@ -56,13 +57,29 @@ def main_callback() -> None:
 @app.command()
 def startup() -> None:
     """Evaluate actual Windows boot time (IST >= 09:00) and run once-per-day startup scan."""
-    decision = run_startup_check()
+    import logging
+
+    log_path = redirect_headless_stdio("startup.log")
+    configure_logging(log_filename="startup.log")
+    sched_logger = logging.getLogger("job_radar.scheduler")
+
+    try:
+        decision = run_startup_check()
+    except Exception as exc:
+        sched_logger.exception("Unhandled error in `job-radar startup`: %s", exc)
+        console.print(f"[red]Startup check failed:[/red] {exc} (details logged to {log_path})")
+        raise typer.Exit(code=1) from exc
+
     console.print(
         f"[bold]Startup check[/bold]: action={decision.action} | "
         f"boot_ist={decision.boot_time_ist.strftime('%Y-%m-%d %H:%M:%S %Z')} | "
         f"date={decision.ist_date}"
     )
     console.print(decision.reason)
+    if decision.action == "network_unavailable":
+        raise typer.Exit(code=4)
+    if decision.action == "failed":
+        raise typer.Exit(code=2)
     if decision.scan_summary:
         s = decision.scan_summary
         console.print(
@@ -184,7 +201,7 @@ def status() -> None:
 
 @sources_app.callback(invoke_without_command=True)
 def sources_list(ctx: typer.Context) -> None:
-    """List configured companies and source health."""
+    """List configured companies (enabled and disabled) and source health."""
     if ctx.invoked_subcommand is not None:
         return
     reg = load_companies()
@@ -195,14 +212,16 @@ def sources_list(ctx: typer.Context) -> None:
     table.add_column("Country")
     table.add_column("Enabled")
     table.add_column("Last Checked")
+    table.add_column("Notes")
     for c in reg.companies:
         table.add_row(
             c.name,
             c.ats_provider,
             c.board_identifier,
             c.country,
-            "yes" if c.enabled else "no",
+            "yes" if c.enabled else "no (disabled)",
             c.date_last_checked,
+            c.notes or "",
         )
     console.print(table)
 
@@ -210,8 +229,12 @@ def sources_list(ctx: typer.Context) -> None:
 @sources_app.command("validate")
 def sources_validate() -> None:
     """Validate all enabled configured company boards against live public endpoints."""
-    results = asyncio.run(validate_configured_sources())
-    table = Table(title="Live Source Validation Results")
+    report = asyncio.run(validate_configured_sources())
+    results = report["results"]
+    disabled = report["disabled"]
+    provider_summary = report["provider_summary"]
+
+    table = Table(title=f"Live Source Validation ({report['checked_at']})")
     table.add_column("Source Key")
     table.add_column("Company")
     table.add_column("Status")
@@ -232,6 +255,28 @@ def sources_validate() -> None:
             str(r.get("message") or ""),
         )
     console.print(table)
+
+    summary_table = Table(title="Summary by Provider")
+    summary_table.add_column("Provider")
+    summary_table.add_column("Total")
+    summary_table.add_column("Healthy")
+    summary_table.add_column("Failed")
+    summary_table.add_column("Jobs Found")
+    for prov, counts in sorted(provider_summary.items()):
+        summary_table.add_row(
+            prov,
+            str(counts["total"]),
+            str(counts["healthy"]),
+            str(counts["failed"]),
+            str(counts["jobs_found"]),
+        )
+    console.print(summary_table)
+
+    if disabled:
+        console.print(f"[yellow]Disabled sources ({len(disabled)}):[/yellow]")
+        for d in disabled:
+            console.print(f"  - {d['name']} ({d['ats_provider']}:{d['board_identifier']}): {d['reason']}")
+
     if failed > 0:
         console.print(f"[yellow]{failed} source(s) failed validation.[/yellow]")
         raise typer.Exit(code=1)
@@ -327,12 +372,21 @@ def dossier_status() -> None:
     finally:
         conn.close()
 
+    from job_radar.config import get_secrets_dir
+
+    token = ensure_dossier_token()
+    token_file = get_secrets_dir() / "dossier_feed_token.txt"
+    token_acl_ok, token_acl_msg = (
+        verify_acl_restricted(token_file) if token_file.exists() else (True, "env override")
+    )
+
     console.print("[bold]Dossier Integration Status[/bold]")
     console.print(f"  Feed URL (Dossier) : https://{cfg.dossier_target_host}:{cfg.feed_https_port}/dossier/feed.xml")
     console.print(f"  Portal Config JSON : {config_file} (exists={config_file.exists()})")
     console.print(f"  CA Certificate     : {cert.ca_cert_path}")
     console.print(f"  Server Cert Valid  : {cert.is_valid_now} (SANs: {', '.join(cert.san_dns)})")
-    console.print(f"  Bearer Token       : {token[:6]}...{token[-4:]} (stored in secrets dir)")
+    console.print(f"  Key ACL Restricted : {cert.keys_acl_ok} ({cert.keys_acl_message})")
+    console.print(f"  Bearer Token       : configured (len={len(token)}, ****{token[-4:]}) | ACL={token_acl_ok} ({token_acl_msg})")
     console.print(f"  Jobs Served        : {stats['total_jobs_served']} ({stats['total_requests']} requests)")
 
 
@@ -341,8 +395,23 @@ def dossier_config(
     output: Path | None = typer.Option(None, "--output", "-o", help="Output path for portal JSON."),
     rotate_token: bool = typer.Option(False, "--rotate-token", help="Rotate bearer token."),
 ) -> None:
-    """Generate exports/dossier-job-radar.json, local TLS certs, and bearer token."""
+    """Generate exports/dossier-job-radar.json, harden key/token ACLs, and ensure TLS certs."""
+    from job_radar.config import get_certs_dir, get_secrets_dir
+    from job_radar.security.windows_acl import restrict_to_current_user
+
     cfg = load_settings().dossier
+    secrets_dir = get_secrets_dir()
+    restrict_to_current_user(secrets_dir)
+    token_file = secrets_dir / "dossier_feed_token.txt"
+    if token_file.exists():
+        restrict_to_current_user(token_file)
+
+    certs_dir = get_certs_dir()
+    for key_name in ("job-radar-ca.key", "job-radar-server.key"):
+        kp = certs_dir / key_name
+        if kp.exists():
+            restrict_to_current_user(kp)
+
     if rotate_token:
         rotate_dossier_token()
     else:
@@ -351,6 +420,7 @@ def dossier_config(
     out_path = write_dossier_portal_config(output_path=output, dossier_cfg=cfg)
     console.print(f"[green]Generated Dossier portal config[/green]: {out_path}")
     console.print(f"CA certificate ready at: {cert.ca_cert_path}")
+    console.print(f"Private key ACL status: {cert.keys_acl_ok} ({cert.keys_acl_message})")
 
 
 @dossier_app.command("test")

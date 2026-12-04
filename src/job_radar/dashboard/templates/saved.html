@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Saved &amp; Dismissed — Job Radar{% endblock %}
+{% block content %}
+<h1>Saved &amp; Dismissed Jobs</h1>
+
+<div class="card mt-2">
+  <h3>Saved Jobs ({{ saved_jobs | length }})</h3>
+  <table>
+    <tr><th>Title</th><th>Company</th><th>Location</th><th>Best Score</th><th>Application</th><th>Actions</th></tr>
+    {% for job in saved_jobs %}
+    <tr>
+      <td><a href="/jobs/{{ job.id }}"><strong>{{ job.title }}</strong></a></td>
+      <td>{{ job.company }}</td>
+      <td>{{ job.city or job.location or '—' }}</td>
+      <td><span class="badge badge-green">{{ job.best_score|round(0)|int }}</span></td>
+      <td>{% if job.application_url %}<a href="{{ job.application_url }}" target="_blank" rel="noopener noreferrer">Apply</a>{% else %}—{% endif %}</td>
+      <td class="flex">
+        <form method="post" action="/jobs/{{ job.id }}/unsave">
+          <input type="hidden" name="next_url" value="/saved" />
+          <button type="submit" class="btn-secondary">Unsave</button>
+        </form>
+        <form method="post" action="/jobs/{{ job.id }}/dismiss">
+          <input type="hidden" name="next_url" value="/saved" />
+          <button type="submit" class="btn-danger">Dismiss</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">No saved jobs yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="card mt-3">
+  <h3>Dismissed Jobs ({{ dismissed_jobs | length }})</h3>
+  <table>
+    <tr><th>Title</th><th>Company</th><th>Location</th><th>Status</th><th>Action</th></tr>
+    {% for job in dismissed_jobs %}
+    <tr>
+      <td><a href="/jobs/{{ job.id }}">{{ job.title }}</a></td>
+      <td>{{ job.company }}</td>
+      <td>{{ job.city or job.location or '—' }}</td>
+      <td><span class="badge">{{ job.status }}</span></td>
+      <td>
+        <form method="post" action="/jobs/{{ job.id }}/restore">
+          <input type="hidden" name="next_url" value="/saved" />
+          <button type="submit" class="btn-secondary">Restore</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="muted">No dismissed jobs.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

@@ -1,0 +1,37 @@
+# Job Radar configuration (Windows 11)
+app:
+  name: "Job Radar"
+  timezone: "Asia/Kolkata"
+  startup_min_hour: 9
+  startup_min_minute: 0
+  # Default data dir is %LOCALAPPDATA%\JobRadar unless JOB_RADAR_HOME is set
+  dashboard_host: "127.0.0.1"
+  dashboard_port: 8765
+
+http:
+  timeout_seconds: 20.0
+  max_response_bytes: 10485760  # 10 MB
+  max_concurrency: 4
+  min_domain_gap_seconds: 0.75
+  max_retries: 3
+  retry_base_seconds: 1.0
+  user_agent: "JobRadar/0.1 (+https://github.com/local/job-radar; personal job discovery)"
+
+lifecycle:
+  # Number of consecutive successful scans where a previously seen job is absent
+  # before transitioning EXISTING -> POTENTIALLY_EXPIRED -> EXPIRED
+  potentially_expired_after_missing_scans: 2
+  expired_after_missing_scans: 4
+
+dossier:
+  # LAN/Docker HTTPS feed endpoint for Dossier
+  feed_bind_host: "0.0.0.0"
+  feed_https_port: 8443
+  # Hostname Dossier uses to reach this Windows laptop (e.g., host.docker.internal or LAN IP/hostname)
+  dossier_target_host: "host.docker.internal"
+  # Optional Dossier web URL (for display and connection test hints)
+  dossier_url: "http://localhost:3001"
+  portal_id: "JOB_RADAR"
+  portal_name: "Job Radar India"
+  portal_version: "1.0.0"
+  max_feed_items: 150

@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Dossier Integration — Job Radar{% endblock %}
+{% block content %}
+<h1>Dossier Integration</h1>
+<p class="muted">Connect Job Radar's authenticated RSS 2.0 feed directly to Dossier via <strong>Settings &rarr; Job search &rarr; Add portal</strong>.</p>
+
+<div class="grid grid-2 mt-2">
+  <div class="card">
+    <h3>Connection &amp; Security Status</h3>
+    <table>
+      <tr><th>Feed URL (Dossier target)</th><td><code id="feedUrlText">{{ feed_url }}</code> <button type="button" class="btn-secondary" onclick="copyText('{{ feed_url }}')">Copy</button></td></tr>
+      <tr><th>Portal Config File</th><td><code>{{ config_path }}</code></td></tr>
+      <tr><th>Dossier Server Host</th><td><a href="{{ cfg.dossier_url }}" target="_blank" rel="noopener noreferrer">{{ cfg.dossier_url }}</a></td></tr>
+      <tr>
+        <th>HTTPS Certificate</th>
+        <td>
+          {% if cert_status.is_valid_now %}
+            <span class="badge badge-green">Valid</span>
+          {% else %}
+            <span class="badge badge-red">Missing / Invalid</span>
+          {% endif %}
+          <div class="muted mt-1">SAN DNS: {{ cert_status.san_dns | join(', ') }}</div>
+          <div class="muted">CA Cert: <code>{{ cert_status.ca_cert_path }}</code></div>
+        </td>
+      </tr>
+      <tr>
+        <th>Bearer Authentication</th>
+        <td>
+          <span class="badge badge-green">Enabled</span>
+          <code id="tokenDisplay">{{ token_masked }}</code>
+          <button type="button" class="btn-secondary" onclick="copyText('{{ token }}')">Copy Token</button>
+        </td>
+      </tr>
+      <tr>
+        <th>Last Successful Feed Request</th>
+        <td>
+          {% if d_stats.last_successful_request %}
+            {{ d_stats.last_successful_request.requested_at }} ({{ d_stats.last_successful_request.jobs_returned }} jobs)
+          {% else %}
+            <span class="muted">No feed requests served yet.</span>
+          {% endif %}
+        </td>
+      </tr>
+      <tr><th>Total Jobs Served to Dossier</th><td><strong>{{ d_stats.total_jobs_served }}</strong> across {{ d_stats.total_requests }} request(s)</td></tr>
+      <tr><th>India-Eligible Jobs Available</th><td><strong>{{ matched_preview }}</strong></td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Controls &amp; Diagnostics</h3>
+    <div class="flex mt-1">
+      <button type="button" onclick="generateConfig()">Generate Dossier Config</button>
+      <a class="btn btn-secondary" href="/api/dossier/download-config">Download Config JSON</a>
+      <button type="button" class="btn-secondary" onclick="testFeed()">Test Feed Endpoint</button>
+      <button type="button" class="btn-secondary" onclick="testHttps()">Test HTTPS</button>
+      <button type="button" class="btn-danger" onclick="rotateToken()">Rotate Bearer Token</button>
+    </div>
+    <pre id="dossierDiagOut" class="mt-2">Click "Test Feed Endpoint" or "Test HTTPS" to run live diagnostics.</pre>
+  </div>
+</div>
+
+<div class="card mt-3">
+  <h3>Setup Instructions (Windows 11 + Docker Dossier)</h3>
+  <ol>
+    <li>Click <strong>Download Config JSON</strong> (or use <code>{{ config_path }}</code>).</li>
+    <li>Ensure Dossier's Node.js runtime trusts Job Radar's local Root CA certificate (<code>{{ cert_status.ca_cert_path }}</code>) via <code>NODE_EXTRA_CA_CERTS</code> in your Dossier Docker environment, as documented in <code>docs/DOSSIER_INTEGRATION.md</code>.</li>
+    <li>Open Dossier &rarr; <strong>Settings &rarr; Job search &rarr; Add portal</strong> and upload <code>dossier-job-radar.json</code>.</li>
+    <li>In the installed <strong>Job Radar India</strong> portal settings, keep <strong>Job Radar HTTPS URL</strong> as <code>https://{{ cfg.dossier_target_host }}:{{ cfg.feed_https_port }}</code> and paste the <strong>Feed bearer token</strong> using <strong>Copy Token</strong> above.</li>
+    <li>Click <strong>Test connection</strong> in Dossier. Matched India postings will flow into Dossier Positions and Job Agent without duplicates.</li>
+  </ol>
+</div>
+
+<script>
+  function copyText(val) {
+    navigator.clipboard.writeText(val);
+    document.getElementById('dossierDiagOut').textContent = 'Copied to clipboard.';
+  }
+  async function generateConfig() {
+    const res = await fetch('/api/dossier/generate-config', { method: 'POST' });
+    document.getElementById('dossierDiagOut').textContent = JSON.stringify(await res.json(), null, 2);
+  }
+  async function testFeed() {
+    const res = await fetch('/api/dossier/test-feed', { method: 'POST' });
+    document.getElementById('dossierDiagOut').textContent = JSON.stringify(await res.json(), null, 2);
+  }
+  async function testHttps() {
+    const res = await fetch('/api/dossier/test-https', { method: 'POST' });
+    document.getElementById('dossierDiagOut').textContent = JSON.stringify(await res.json(), null, 2);
+  }
+  async function rotateToken() {
+    if (!confirm('Rotate bearer token? You will need to update the token inside Dossier.')) return;
+    const res = await fetch('/api/dossier/rotate-token', { method: 'POST' });
+    const data = await res.json();
+    document.getElementById('dossierDiagOut').textContent = 'Token rotated. Reloading page...';
+    setTimeout(() => location.reload(), 600);
+  }
+</script>
+{% endblock %}

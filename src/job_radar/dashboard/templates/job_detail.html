@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}{{ job.title }} — {{ job.company }}{% endblock %}
+{% block content %}
+<div class="flex between">
+  <div>
+    <a href="/jobs" class="muted">&larr; Back to Jobs</a>
+    <h1 style="margin-bottom:0.25rem;">{{ job.title }}</h1>
+    <div class="muted">{{ job.company }}{% if job.department %} · {{ job.department }}{% endif %} · {{ job.location or 'Location unspecified' }}</div>
+  </div>
+  <div class="flex">
+    {% if job.application_url %}
+      <a class="btn" href="{{ job.application_url }}" target="_blank" rel="noopener noreferrer">Open Original Application</a>
+    {% endif %}
+    {% if not job.is_saved %}
+      <form method="post" action="/jobs/{{ job.id }}/save">
+        <input type="hidden" name="next_url" value="/jobs/{{ job.id }}" />
+        <button type="submit" class="btn-secondary">Save Job</button>
+      </form>
+    {% else %}
+      <form method="post" action="/jobs/{{ job.id }}/unsave">
+        <input type="hidden" name="next_url" value="/jobs/{{ job.id }}" />
+        <button type="submit" class="btn-secondary">Unsave</button>
+      </form>
+    {% endif %}
+    {% if not job.is_dismissed %}
+      <form method="post" action="/jobs/{{ job.id }}/dismiss">
+        <input type="hidden" name="next_url" value="/jobs/{{ job.id }}" />
+        <button type="submit" class="btn-danger">Dismiss</button>
+      </form>
+    {% else %}
+      <form method="post" action="/jobs/{{ job.id }}/restore">
+        <input type="hidden" name="next_url" value="/jobs/{{ job.id }}" />
+        <button type="submit" class="btn-secondary">Restore</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid grid-3 mt-3">
+  {% for pid in ['sde', 'aiml', 'datascience'] %}
+  {% set sc = job.scores.get(pid) %}
+  <div class="card">
+    {% if sc %}
+      <div class="flex between">
+        <strong>{{ sc.profile_name }}</strong>
+        <span class="badge {% if sc.score >= 80 %}badge-green{% elif sc.score >= 65 %}badge-blue{% elif sc.score >= 50 %}badge-amber{% endif %}">
+          {{ sc.score }}/100 ({{ sc.tier }})
+        </span>
+      </div>
+      <div class="muted mt-1">
+        Title: {{ sc.title_score }}/25 · Skills: {{ sc.skills_score }}/30 · Desc: {{ sc.description_score }}/20 · Loc: {{ sc.location_score }}/15 · Exp: {{ sc.experience_score }}/10
+      </div>
+      <ul class="mt-1 muted" style="padding-left:1.1rem;">
+        {% for reason in sc.reasons %}
+        <li>{{ reason }}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<div class="grid grid-2 mt-3">
+  <div class="card">
+    <h3>Extracted Details</h3>
+    <table>
+      <tr><th>Status</th><td><span class="badge">{{ job.status }}</span></td></tr>
+      <tr><th>City / State / Country</th><td>{{ job.city or '—' }} / {{ job.state or '—' }} / {{ job.country or '—' }}</td></tr>
+      <tr><th>Remote Eligibility</th><td>{{ job.remote_eligibility }}</td></tr>
+      <tr><th>India Eligibility</th><td>{{ job.india_eligible }} ({{ job.india_eligibility_reason or '—' }})</td></tr>
+      <tr><th>Employment Type</th><td>{{ job.employment_type or 'unknown' }}</td></tr>
+      <tr><th>Experience</th><td>{% if job.experience_min is not none %}{{ job.experience_min }}–{{ job.experience_max or '?' }} yrs{% else %}Not specified{% endif %} ({{ job.seniority_flag or '—' }})</td></tr>
+      <tr><th>Salary</th><td>{% if job.salary_min or job.salary_max %}{{ job.salary_currency or '' }} {{ job.salary_min or '' }}–{{ job.salary_max or '' }} {{ job.salary_period or '' }}{% else %}Not disclosed{% endif %}</td></tr>
+      <tr><th>Posted / First Seen</th><td>{{ job.posted_at or '—' }} / {{ job.first_seen_at }}</td></tr>
+      <tr><th>Matched Skills</th><td>{% for sk in job.skills %}<span class="badge badge-blue">{{ sk }}</span> {% else %}<span class="muted">None extracted</span>{% endfor %}</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Sources &amp; History</h3>
+    <table>
+      <tr><th>Source</th><th>External ID</th><th>Apply URL</th></tr>
+      {% for src in job.sources %}
+      <tr>
+        <td>{{ src.source }}</td>
+        <td class="muted">{{ src.external_id }}</td>
+        <td>{% if src.application_url %}<a href="{{ src.application_url }}" target="_blank" rel="noopener noreferrer">Link</a>{% else %}—{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    <h4 class="mt-2">Lifecycle Events</h4>
+    <ul class="muted" style="padding-left:1.1rem;">
+      {% for ev in job.events %}
+      <li>{{ ev.created_at[:19] }} — <strong>{{ ev.event_type }}</strong>: {{ ev.details }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+
+<div class="card mt-3">
+  <h3>Full Job Description</h3>
+  <div class="prose mt-1">
+    {% if job.description_html %}
+      {{ job.description_html | safe }}
+    {% elif job.description_text %}
+      <pre style="white-space:pre-wrap;">{{ job.description_text }}</pre>
+    {% else %}
+      <p class="muted">No description text provided by source.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

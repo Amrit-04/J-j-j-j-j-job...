@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Jobs — Job Radar{% endblock %}
+{% block content %}
+<div class="flex between">
+  <h1>Job Listings ({{ jobs | length }})</h1>
+  <div class="flex">
+    <a class="btn btn-secondary" href="/api/export/csv?category={{ filters.category }}&city={{ filters.city }}&q={{ filters.q }}">Export Filtered CSV</a>
+    <a class="btn btn-secondary" href="/api/export/json?category={{ filters.category }}&city={{ filters.city }}&q={{ filters.q }}">Export Filtered JSON</a>
+  </div>
+</div>
+
+<form method="get" action="/jobs" class="card mt-2">
+  <div class="flex">
+    <input type="text" name="q" value="{{ filters.q }}" placeholder="Search title, skill, description..." style="min-width:220px;" />
+    <select name="category">
+      <option value="">All Categories</option>
+      <option value="sde" {% if filters.category == 'sde' %}selected{% endif %}>SDE &amp; Backend</option>
+      <option value="aiml" {% if filters.category == 'aiml' %}selected{% endif %}>AI/ML Engineering</option>
+      <option value="datascience" {% if filters.category == 'datascience' %}selected{% endif %}>Data Science &amp; Quant</option>
+    </select>
+    <input type="text" name="city" value="{{ filters.city }}" placeholder="City (e.g. Bengaluru)" style="width:150px;" />
+    <input type="text" name="company" value="{{ filters.company }}" placeholder="Company" style="width:140px;" />
+    <select name="source">
+      <option value="">All Sources</option>
+      {% for src in sources_list %}
+      <option value="{{ src }}" {% if filters.source == src %}selected{% endif %}>{{ src }}</option>
+      {% endfor %}
+    </select>
+    <select name="status">
+      <option value="">Active Statuses</option>
+      <option value="NEW" {% if filters.status == 'NEW' %}selected{% endif %}>NEW</option>
+      <option value="UPDATED" {% if filters.status == 'UPDATED' %}selected{% endif %}>UPDATED</option>
+      <option value="EXISTING" {% if filters.status == 'EXISTING' %}selected{% endif %}>EXISTING</option>
+      <option value="POTENTIALLY_EXPIRED" {% if filters.status == 'POTENTIALLY_EXPIRED' %}selected{% endif %}>POTENTIALLY_EXPIRED</option>
+    </select>
+    <select name="posted_within_days">
+      <option value="">Any Date</option>
+      <option value="1" {% if filters.posted_within_days == '1' %}selected{% endif %}>Past 24h</option>
+      <option value="3" {% if filters.posted_within_days == '3' %}selected{% endif %}>Past 3 days</option>
+      <option value="7" {% if filters.posted_within_days == '7' %}selected{% endif %}>Past week</option>
+      <option value="30" {% if filters.posted_within_days == '30' %}selected{% endif %}>Past month</option>
+    </select>
+    <select name="min_score">
+      <option value="">Any Relevance</option>
+      <option value="80" {% if filters.min_score == '80' %}selected{% endif %}>Excellent (80+)</option>
+      <option value="65" {% if filters.min_score == '65' %}selected{% endif %}>Strong (65+)</option>
+      <option value="50" {% if filters.min_score == '50' %}selected{% endif %}>Possible (50+)</option>
+    </select>
+    <input type="number" name="experience_max" value="{{ filters.experience_max }}" placeholder="Max Exp (yrs)" min="0" max="20" step="0.5" style="width:120px;" />
+    <label class="flex muted"><input type="checkbox" name="remote_only" value="true" {% if filters.remote_only %}checked{% endif %} /> Remote</label>
+    <label class="flex muted"><input type="checkbox" name="india_only" value="true" {% if filters.india_only %}checked{% endif %} /> India Only</label>
+    <button type="submit">Apply Filters</button>
+    <a class="btn btn-secondary" href="/jobs">Reset</a>
+  </div>
+</form>
+
+<div class="card mt-2" style="overflow-x:auto;">
+  <table>
+    <thead>
+      <tr>
+        <th>Role &amp; Company</th>
+        <th>Location &amp; Remote</th>
+        <th>Type / Exp</th>
+        <th>Dates</th>
+        <th>Profile Scores</th>
+        <th>Source &amp; Status</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for job in jobs %}
+      <tr>
+        <td>
+          <div><a href="/jobs/{{ job.id }}"><strong>{{ job.title }}</strong></a></div>
+          <div class="muted">{{ job.company }}{% if job.department %} · {{ job.department }}{% endif %}</div>
+        </td>
+        <td>
+          <div>{{ job.city or job.location or 'Unspecified' }}</div>
+          <div class="mt-1">
+            <span class="badge {% if job.india_eligible %}badge-green{% elif job.india_eligible == false %}badge-red{% endif %}">
+              {{ job.remote_eligibility }}
+            </span>
+          </div>
+        </td>
+        <td class="muted">
+          <div>{{ job.employment_type or 'unknown' }}</div>
+          {% if job.experience_min is not none %}
+          <div>{{ job.experience_min|int }}{% if job.experience_max %}–{{ job.experience_max|int }}{% else %}+{% endif %} yrs</div>
+          {% endif %}
+        </td>
+        <td class="muted">
+          <div>Posted: {{ (job.posted_at or '')[:10] or '—' }}</div>
+          <div>Seen: {{ (job.first_seen_at or '')[:10] }}</div>
+        </td>
+        <td>
+          <div class="flex">
+            {% set sde = job.scores.get('sde') %}
+            {% set aiml = job.scores.get('aiml') %}
+            {% set ds = job.scores.get('datascience') %}
+            {% if sde %}<span class="badge {% if sde.score >= 80 %}badge-green{% elif sde.score >= 65 %}badge-blue{% endif %}">SDE {{ sde.score|round(0)|int }}</span>{% endif %}
+            {% if aiml %}<span class="badge {% if aiml.score >= 80 %}badge-green{% elif aiml.score >= 65 %}badge-purple{% endif %}">AI {{ aiml.score|round(0)|int }}</span>{% endif %}
+            {% if ds %}<span class="badge {% if ds.score >= 80 %}badge-green{% elif ds.score >= 65 %}badge-amber{% endif %}">DS {{ ds.score|round(0)|int }}</span>{% endif %}
+          </div>
+        </td>
+        <td>
+          <div><span class="badge">{{ job.primary_source }}</span></div>
+          <div class="mt-1"><span class="badge {% if job.status == 'NEW' %}badge-green{% elif job.status == 'UPDATED' %}badge-amber{% endif %}">{{ job.status }}</span></div>
+        </td>
+        <td>
+          <div class="flex">
+            {% if job.application_url %}
+              <a class="btn btn-secondary" href="{{ job.application_url }}" target="_blank" rel="noopener noreferrer">Apply</a>
+            {% endif %}
+            {% if not job.is_saved %}
+            <form method="post" action="/jobs/{{ job.id }}/save" style="display:inline;">
+              <input type="hidden" name="next_url" value="{{ request.url }}" />
+              <button type="submit" class="btn-secondary">Save</button>
+            </form>
+            {% else %}
+              <span class="badge badge-green">Saved</span>
+            {% endif %}
+            <form method="post" action="/jobs/{{ job.id }}/dismiss" style="display:inline;">
+              <input type="hidden" name="next_url" value="{{ request.url }}" />
+              <button type="submit" class="btn-danger">Dismiss</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">No matching jobs found. Try clearing filters or running a scan.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

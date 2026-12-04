@@ -1,0 +1,37 @@
+# Python / venv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# User data, databases, secrets, certificates, logs
+data/*
+!data/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+*.lock
+*.pem
+*.crt
+*.key
+*.pfx
+*.p12
+.env
+.env.*
+!.env.example
+
+# Generated exports (keep .gitkeep)
+exports/*.csv
+exports/*.xml
+exports/*.rss
+exports/*.atom
+exports/*.json
+!exports/.gitkeep

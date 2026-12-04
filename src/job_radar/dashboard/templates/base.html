@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}Job Radar{% endblock %}</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #273549;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #0ea5e9;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0.75rem 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .brand { font-weight: 700; font-size: 1.15rem; color: var(--text); display: flex; align-items: center; gap: 0.5rem; }
+    .brand span.dot { width: 10px; height: 10px; border-radius: 999px; background: var(--green); display: inline-block; }
+    nav { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    nav a {
+      padding: 0.4rem 0.85rem;
+      border-radius: 6px;
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 0.92rem;
+    }
+    nav a.active, nav a:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
+    main { max-width: 1280px; margin: 0 auto; padding: 1.5rem; }
+    .grid { display: grid; gap: 1rem; }
+    .grid-4 { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+    .grid-3 { grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
+    .grid-2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.1rem 1.25rem;
+    }
+    .stat-label { color: var(--muted); font-size: 0.85rem; }
+    .stat-value { font-size: 1.9rem; font-weight: 700; margin-top: 0.2rem; }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .badge-green { background: rgba(34, 197, 94, 0.15); color: #86efac; border-color: rgba(34, 197, 94, 0.35); }
+    .badge-blue { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
+    .badge-amber { background: rgba(245, 158, 11, 0.15); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+    .badge-red { background: rgba(239, 68, 68, 0.15); color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+    .badge-purple { background: rgba(168, 85, 247, 0.15); color: #d8b4fe; border-color: rgba(168, 85, 247, 0.35); }
+    button, .btn {
+      background: var(--accent-2);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 0.45rem 0.9rem;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    button:hover, .btn:hover { background: var(--accent); color: #0f172a; text-decoration: none; }
+    .btn-secondary { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    .btn-secondary:hover { background: #334155; color: var(--text); }
+    .btn-danger { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .btn-danger:hover { background: var(--red); color: #fff; }
+    input, select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.45rem 0.65rem;
+      font-size: 0.88rem;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 0.65rem 0.7rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.03em; }
+    .muted { color: var(--muted); font-size: 0.86rem; }
+    .flex { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+    .between { justify-content: space-between; }
+    .mt-1 { margin-top: 0.5rem; }
+    .mt-2 { margin-top: 1rem; }
+    .mt-3 { margin-top: 1.5rem; }
+    .prose { background: #0b1220; padding: 1rem 1.25rem; border-radius: 8px; border: 1px solid var(--border); overflow-wrap: anywhere; }
+    .prose a { color: var(--accent); }
+    code { background: #0b1220; padding: 0.15rem 0.4rem; border-radius: 4px; font-family: Consolas, monospace; font-size: 0.85rem; }
+    pre { background: #0b1220; padding: 0.85rem; border-radius: 8px; overflow-x: auto; border: 1px solid var(--border); font-size: 0.84rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/" class="brand"><span class="dot"></span> Job Radar India</a>
+    <nav>
+      <a href="/" class="{% if active_tab == 'overview' %}active{% endif %}">Overview</a>
+      <a href="/jobs" class="{% if active_tab == 'jobs' %}active{% endif %}">Jobs</a>
+      <a href="/saved" class="{% if active_tab == 'saved' %}active{% endif %}">Saved &amp; Dismissed</a>
+      <a href="/dossier-setup" class="{% if active_tab == 'dossier' %}active{% endif %}">Dossier Integration</a>
+    </nav>
+    <div class="flex">
+      <a class="btn btn-secondary" href="/api/export/csv">CSV</a>
+      <a class="btn btn-secondary" href="/api/export/json">JSON</a>
+      <a class="btn btn-secondary" href="/api/export/rss">RSS</a>
+      <button id="runScanBtn" type="button" onclick="triggerScan()">Run Scan</button>
+    </div>
+  </header>
+  <main>
+    <div id="scanBanner" style="display:none; margin-bottom:1rem;" class="card"></div>
+    {% block content %}{% endblock %}
+  </main>
+  <script>
+    async function triggerScan() {
+      const btn = document.getElementById('runScanBtn');
+      const banner = document.getElementById('scanBanner');
+      btn.disabled = true;
+      btn.textContent = 'Scanning...';
+      banner.style.display = 'block';
+      banner.innerHTML = 'Running collection pipeline across verified sources...';
+      try {
+        const res = await fetch('/api/scan', { method: 'POST' });
+        const data = await res.json();
+        if (data.ok) {
+          banner.innerHTML = `<strong>Scan #${data.scan_id} (${data.status}):</strong> ${data.jobs_discovered} discovered, ${data.jobs_new} new, ${data.jobs_updated} updated (${data.sources_succeeded} ok / ${data.sources_failed} failed). <a href="/jobs">View jobs</a>`;
+        } else {
+          banner.innerHTML = `<strong>Scan skipped:</strong> ${data.error}`;
+        }
+      } catch (err) {
+        banner.innerHTML = `<strong>Scan error:</strong> ${err}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run Scan';
+      }
+    }
+  </script>
+</body>
+</html>

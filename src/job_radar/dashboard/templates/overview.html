@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Overview — Job Radar{% endblock %}
+{% block content %}
+<h1>Overview</h1>
+
+<div class="grid grid-4">
+  <div class="card">
+    <div class="stat-label">Total Active Jobs</div>
+    <div class="stat-value">{{ stats.total_jobs }}</div>
+  </div>
+  <div class="card">
+    <div class="stat-label">New Today (24h)</div>
+    <div class="stat-value">{{ stats.new_today }}</div>
+  </div>
+  <div class="card">
+    <div class="stat-label">New This Week (7d)</div>
+    <div class="stat-value">{{ stats.new_week }}</div>
+  </div>
+  <div class="card">
+    <div class="stat-label">Saved Jobs</div>
+    <div class="stat-value">{{ stats.saved_count }}</div>
+  </div>
+</div>
+
+<div class="grid grid-3 mt-3">
+  <div class="card">
+    <h3>Jobs by Career Category</h3>
+    <table>
+      <tr><td><a href="/jobs?category=sde">SDE &amp; Backend</a></td><td><strong>{{ stats.by_category.get('sde', 0) }}</strong></td></tr>
+      <tr><td><a href="/jobs?category=aiml">AI/ML Engineering</a></td><td><strong>{{ stats.by_category.get('aiml', 0) }}</strong></td></tr>
+      <tr><td><a href="/jobs?category=datascience">Data Science &amp; Quant</a></td><td><strong>{{ stats.by_category.get('datascience', 0) }}</strong></td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Top Cities / Remote</h3>
+    <table>
+      {% for item in stats.by_city[:8] %}
+      <tr>
+        <td><a href="/jobs?city={{ item.city | urlencode }}">{{ item.city }}</a></td>
+        <td><strong>{{ item.count }}</strong></td>
+      </tr>
+      {% else %}
+      <tr><td class="muted">No jobs collected yet.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Top Companies</h3>
+    <table>
+      {% for item in stats.by_company[:8] %}
+      <tr>
+        <td><a href="/jobs?company={{ item.company | urlencode }}">{{ item.company }}</a></td>
+        <td><strong>{{ item.count }}</strong></td>
+      </tr>
+      {% else %}
+      <tr><td class="muted">No companies scanned yet.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+
+<div class="grid grid-2 mt-3">
+  <div class="card">
+    <h3>Jobs per Source</h3>
+    <table>
+      <tr><th>Source</th><th>Active Jobs</th></tr>
+      {% for item in stats.by_source %}
+      <tr><td>{{ item.source }}</td><td>{{ item.count }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="muted">No sources recorded yet.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Last Scan Status &amp; Errors</h3>
+    {% if stats.last_scan %}
+      <p>
+        <strong>Scan #{{ stats.last_scan.id }}</strong> ({{ stats.last_scan.trigger_type }}) —
+        <span class="badge {% if stats.last_scan.status == 'completed' %}badge-green{% elif stats.last_scan.status == 'partial' %}badge-amber{% else %}badge-red{% endif %}">
+          {{ stats.last_scan.status }}
+        </span>
+      </p>
+      <p class="muted">
+        IST Date: {{ stats.last_scan.ist_date }} |
+        Sources: {{ stats.last_scan.sources_succeeded }}/{{ stats.last_scan.sources_total }} |
+        Discovered: {{ stats.last_scan.jobs_discovered }} |
+        New: {{ stats.last_scan.jobs_new }} |
+        Updated: {{ stats.last_scan.jobs_updated }}
+      </p>
+      {% if stats.last_scan.error_summary %}
+        <div class="prose mt-1"><strong>Errors:</strong> {{ stats.last_scan.error_summary }}</div>
+      {% endif %}
+    {% else %}
+      <p class="muted">No scan has run yet. Click <strong>Run Scan</strong> or run <code>job-radar scan</code>.</p>
+    {% endif %}
+
+    {% if stats.failing_sources %}
+      <h4 class="mt-2">Unhealthy Sources</h4>
+      <ul>
+        {% for src in stats.failing_sources %}
+        <li class="muted">{{ src.source_key }} — {{ src.status }} ({{ src.last_message }})</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mt-3">
+  <h3>Recent Scan History</h3>
+  <table>
+    <tr><th>ID</th><th>Trigger</th><th>IST Date</th><th>Status</th><th>Discovered</th><th>New</th><th>Updated</th><th>Errors</th></tr>
+    {% for s in recent_scans %}
+    <tr>
+      <td>#{{ s.id }}</td>
+      <td>{{ s.trigger_type }}</td>
+      <td>{{ s.ist_date }}</td>
+      <td>{{ s.status }}</td>
+      <td>{{ s.jobs_discovered }}</td>
+      <td>{{ s.jobs_new }}</td>
+      <td>{{ s.jobs_updated }}</td>
+      <td class="muted">{{ s.error_summary or '—' }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="8" class="muted">No scan runs logged yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}
